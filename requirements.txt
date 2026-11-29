@@ -1,4 +1,4 @@
-# SpotiTool v1.0 — direct dependencies (pip resolves the rest)
+# SpotiTool v1.1 — direct dependencies (pip resolves the rest)
 # Use Python 3.12 or 3.13.
 customtkinter>=5.2
 Pillow>=10

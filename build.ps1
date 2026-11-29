@@ -1,11 +1,11 @@
-# Build SpotiTool v1.0 executables (Windows PowerShell)
+# Build SpotiTool v1.1 executables (Windows PowerShell)
 # Usage:  .\build.ps1
 $ErrorActionPreference = "Stop"
 
-Write-Host "=== SpotiTool v1.0 build ===" -ForegroundColor Cyan
+Write-Host "=== SpotiTool v1.1 build ===" -ForegroundColor Cyan
 
 python -m pip install --upgrade pip
-python -m pip install -r requirements.txt pyinstaller
+python -m pip install -r requirements-dev.txt
 
 Write-Host "`nBuilding executables (this takes a few minutes)..." -ForegroundColor Yellow
 python -m PyInstaller spotiTool.spec --noconfirm

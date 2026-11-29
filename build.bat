@@ -1,9 +1,9 @@
 @echo off
-REM Build SpotiTool v1.0 executables (Windows)
+REM Build SpotiTool v1.1 executables (Windows)
 setlocal
-echo === SpotiTool v1.0 build ===
+echo === SpotiTool v1.1 build ===
 python -m pip install --upgrade pip || goto :error
-python -m pip install -r requirements.txt pyinstaller || goto :error
+python -m pip install -r requirements-dev.txt || goto :error
 echo.
 echo Building executables (this takes a few minutes)...
 python -m PyInstaller spotiTool.spec --noconfirm || goto :error

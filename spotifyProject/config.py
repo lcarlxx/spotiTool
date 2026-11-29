@@ -2,28 +2,97 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 # Paths
-#Writable directory next to the executable (or package dir when running from source)
+# Writable directory next to the executable (or package dir when running from source),
+# falling back to %LOCALAPPDATA%/SpotiTool when installed in a read-only location.
 if getattr(sys, "frozen", False):
     BASE_DIR = Path(sys.executable).resolve().parent
+    PROJECT_ROOT = BASE_DIR
     RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR)) / "spotifyProject"
 else:
     BASE_DIR = Path(__file__).resolve().parent
+    PROJECT_ROOT = BASE_DIR.parent
     RESOURCE_DIR = BASE_DIR
 
-# Where user accounts and app data are stored
-USER_DATA_DIR = BASE_DIR / "user_data"
 
-# Where spotipy caches the OAuth token so you don't re login every launch
+def _is_writable_dir(directory: Path) -> bool:
+    """Return True if files can be created inside `directory` (or its parent)."""
+    target = directory if directory.exists() else directory.parent
+    try:
+        return target.exists() and os.access(target, os.W_OK)
+    except OSError:
+        return False
+
+
+def _resolve_user_data_dir(base_dir: Path) -> Path:
+    preferred = base_dir / "user_data"
+    if _is_writable_dir(preferred):
+        return preferred
+    fallback_root = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "SpotiTool"
+    return fallback_root / "user_data"
+
+
+# Where user accounts and app data are stored
+USER_DATA_DIR = _resolve_user_data_dir(BASE_DIR)
+
+# Default spotipy OAuth token cache path (CLI / legacy single-user fallback)
 CACHE_PATH = USER_DATA_DIR / ".spotify_cache"
+
+
+def ensure_user_data_dir() -> Path:
+    """Create USER_DATA_DIR lazily when writing runtime data."""
+    global USER_DATA_DIR, CACHE_PATH
+    try:
+        USER_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        return USER_DATA_DIR
+    except OSError:
+        fallback = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "SpotiTool" / "user_data"
+        fallback.mkdir(parents=True, exist_ok=True)
+        USER_DATA_DIR = fallback
+        CACHE_PATH = USER_DATA_DIR / ".spotify_cache"
+        return USER_DATA_DIR
+
+
+def _safe_user_slug(username: str) -> str:
+    slug = re.sub(r"[^a-z0-9._-]+", "_", username.strip().lower()).strip("._-")
+    return slug or "default"
+
+
+def get_cache_path(username: str | None = None) -> Path:
+    """Return the Spotify token cache path, scoped per local account when given."""
+    if not username or not username.strip():
+        return CACHE_PATH
+    return USER_DATA_DIR / f".spotify_cache_{_safe_user_slug(username)}"
+
+
+def get_recent_songs_path(username: str | None = None) -> Path:
+    """Return the recent-songs JSON path, scoped per local account when given."""
+    if not username or not username.strip():
+        return USER_DATA_DIR / "recent_songs.json"
+    return USER_DATA_DIR / f"recent_songs_{_safe_user_slug(username)}.json"
+
+
+def _strip_env_value(raw_value: str) -> str:
+    value = raw_value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+        return value[1:-1]
+    # Strip trailing inline comments on unquoted values
+    if " #" in value:
+        value = value.split(" #", 1)[0].rstrip()
+    return value
 
 
 def _load_dotenv_if_present() -> None:
     """Load KEY=VALUE pairs from a .env file next to the app or in the repo root."""
-    candidates = [BASE_DIR / ".env", BASE_DIR.parent / ".env", Path.cwd() / ".env"]
+    candidates = list(dict.fromkeys([
+        BASE_DIR / ".env",
+        PROJECT_ROOT / ".env",
+        Path.cwd() / ".env",
+    ]))
     for env_file in candidates:
         if not env_file.is_file():
             continue
@@ -32,13 +101,25 @@ def _load_dotenv_if_present() -> None:
                 line = raw_line.strip()
                 if not line or line.startswith("#") or "=" not in line:
                     continue
-                key, _, value = line.partition("=")
+                if line.startswith("export "):
+                    line = line[len("export "):].lstrip()
+                key, _, raw_val = line.partition("=")
                 key = key.strip()
-                value = value.strip().strip('"').strip("'")
+                value = _strip_env_value(raw_val)
                 if key and key not in os.environ:
                     os.environ[key] = value
         except OSError:
             pass
+
+
+def credential_search_paths() -> list[Path]:
+    """Ordered candidate locations for spotify_credentials.json."""
+    return list(dict.fromkeys([
+        PROJECT_ROOT / "spotify_credentials.json",
+        BASE_DIR / "spotify_credentials.json",
+        USER_DATA_DIR / "spotify_credentials.json",
+        Path.cwd() / "spotify_credentials.json",
+    ]))
 
 
 def _load_credentials() -> tuple[str, str, str]:
@@ -57,25 +138,27 @@ def _load_credentials() -> tuple[str, str, str]:
     redirect_uri = (
         os.getenv("SPOTIPY_REDIRECT_URI")
         or os.getenv("SPOTIFY_REDIRECT_URI")
-        or "http://127.0.0.1:8888/callback"
+        or ""
     ).strip()
 
     if not (client_id and client_secret):
-        for cred_file in (
-            BASE_DIR / "spotify_credentials.json",
-            USER_DATA_DIR / "spotify_credentials.json",
-            Path.cwd() / "spotify_credentials.json",
-        ):
-            if cred_file.is_file():
-                try:
-                    data = json.loads(cred_file.read_text(encoding="utf-8"))
-                    client_id = client_id or (data.get("client_id") or "").strip()
-                    client_secret = client_secret or (data.get("client_secret") or "").strip()
-                    redirect_uri = (data.get("redirect_uri") or redirect_uri).strip()
+        for cred_file in credential_search_paths():
+            if not cred_file.is_file():
+                continue
+            try:
+                data = json.loads(cred_file.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    continue
+                client_id = client_id or str(data.get("client_id") or "").strip()
+                client_secret = client_secret or str(data.get("client_secret") or "").strip()
+                if not redirect_uri and data.get("redirect_uri"):
+                    redirect_uri = str(data.get("redirect_uri")).strip()
+                if client_id and client_secret:
                     break
-                except (OSError, json.JSONDecodeError):
-                    pass
+            except (OSError, json.JSONDecodeError):
+                pass
 
+    redirect_uri = redirect_uri or "http://127.0.0.1:8888/callback"
     return client_id, client_secret, redirect_uri
 
 

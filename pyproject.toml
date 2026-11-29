@@ -19,6 +19,9 @@ dynamic = ["version", "dependencies"]
 [project.scripts]
 spotitool = "spotifyProject.cli:main"
 
+[project.gui-scripts]
+spotitool-gui = "spotifyProject.main:main"
+
 [project.urls]
 Homepage = "https://github.com/lcarlxx/spotiTool"
 Security = "https://github.com/lcarlxx/spotiTool/blob/main/SECURITY.md"
@@ -37,6 +40,3 @@ spotifyProject = ["spotiTool_logo-blurred.png"]
 testpaths = ["tests"]
 addopts = "-q"
 filterwarnings = ["ignore::DeprecationWarning"]
-
-[tool.pyflakes]
-files = ["spotifyProject", "tests", "run.py", "run_cli.py", "bootstrap.py"]

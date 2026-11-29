@@ -1,19 +1,19 @@
-# spotiTool — Spotify Companion (v1.0)
+# spotiTool — Spotify Companion (v1.1)
 
 A desktop app and command-line tool for Spotify. Identify music playing around you,
 explore your listening stats, and download tracks, albums and playlists — all from
 one program.
 
-**Version 1.0 features**
+**Version 1.1 features**
 
 | Feature | What it does |
 |---|---|
 | 🎙️ **Music recognition** | Records 6 seconds of audio (system playback or your microphone) and identifies the song with Shazam |
-| ➕ **Playlist saving** | Sends an identified song straight to a playlist you choose (paste your playlist link once) |
-| 📝 **Listening stats** | Now playing, top artists, top tracks and recently played, with a time-range selector |
-| 🎶 **Downloader** | Downloads tracks/albums/playlists through yt-dlp, with cover art and metadata tagging (FLAC, MP3, M4A, WAV) |
-| 🔐 **Local accounts** | Username/password accounts stored locally with PBKDF2 hashing |
-| 💻 **CLI** | Every feature available from a terminal — useful for testing and automation |
+| ➕ **Playlist saving** | Sends an identified song straight to a playlist you choose (supports regional/embedded links; prompts on first save) |
+| 📝 **Listening stats** | Now playing (tracks & podcasts), top artists, top tracks and recently played, with a time-range selector |
+| 🎶 **Downloader** | Downloads tracks/albums/playlists through yt-dlp, with cover art, metadata tagging, and bitrate controls (FLAC, MP3, M4A/AAC, WAV) |
+| 🔐 **Local accounts** | Case-insensitive PBKDF2-hashed accounts with per-user Spotify token & song-history isolation and one-click Log Out |
+| 💻 **CLI** | Every feature available from a terminal (including Now Playing in `stats`) — ideal for testing and automation |
 
 ---
 
@@ -70,8 +70,9 @@ one program.
 - **Stereo Mix / loopback device** for system-audio recognition.
   On Windows: `Win` → *"sound settings"* → **More sound settings** → **Recording** tab →
   right-click empty space → **Show Disabled Devices** → enable **Stereo Mix**.
-  Bluetooth/wired headphones usually still work because the app records the loopback
-  of the default output device.
+  Note: system-audio capture requires an active recording loopback endpoint (`Stereo Mix`,
+  `What U Hear`, or `Loopback`); for Bluetooth/USB headsets without one, use microphone
+  mode or a virtual audio loopback driver.
 - **Microphone** for recognising music in the room (no Stereo Mix needed).
 
 ---
@@ -163,7 +164,7 @@ python -m spotifyProject validate
 Expected output (yours will differ slightly):
 
 ```
-SpotiTool 1.0.0  (python -m spotifyProject)
+SpotiTool 1.1.0  (python -m spotifyProject)
 ----------------------------------------------------
 ✅ Credentials found (client ID …4ef868)
    Redirect URI: http://127.0.0.1:8888/callback
@@ -216,7 +217,7 @@ python run.py
 
 ### Home screen
 
-Three buttons, each opening a tool window:
+Three tool buttons (plus **About** and **Log Out** in the top bar to switch accounts):
 
 | Button | Use it to… |
 |---|---|
@@ -246,8 +247,8 @@ recently played. Pick a time range: *Last 4 Weeks*, *Last 6 Months* or *Last 12 
 ### Downloader
 
 1. Paste a Spotify **track**, **album** or **playlist** link.
-2. Choose the format: `FLAC (Lossless)`, `MP3`, `M4A/AAC` or `WAV`, and a bitrate for
-   lossy formats.
+2. Choose the format: `FLAC (Lossless)`, `MP3`, `M4A / AAC` or `WAV`, and a bitrate
+   (`128`, `192`, `256` or `320` kbps) for lossy formats.
 3. Click **Download**. Files land in `Spotify FLAC Downloads\` next to where you
    launched the app (sub-folders per album/playlist), with tags and cover art embedded.
 
@@ -295,9 +296,10 @@ spotitool login --force     # ignore the cached token and log in again
 ### `stats` — listening statistics
 
 ```powershell
-spotitool stats                      # last 4 weeks (default)
+spotitool stats                      # now playing + last 4 weeks (default)
 spotitool stats --range medium       # last 6 months
 spotitool stats --range long         # last 12 months
+spotitool stats --user alice         # use the Spotify session saved for 'alice'
 ```
 
 ### `recognize` — identify the current song
@@ -480,7 +482,7 @@ sanitising, Spotify URI parsing, download formatting/bitrates, password hashing,
 account handling and CLI parsing):
 
 ```powershell
-pip install -r requirements-dev.txt pytest
+pip install -r requirements-dev.txt
 python -m pytest
 ```
 
@@ -520,9 +522,10 @@ spotiTool/
     └── spotiTool_logo-blurred.png
 ```
 
-Runtime data (not in git): `spotifyProject/user_data/` contains `user_data.json`
-(accounts), `.spotify_cache` (OAuth token), `recent_songs.json`, `cover_cache/` and
-`spotitool.log` (diagnostics).
+Runtime data (not in git): `spotifyProject/user_data/` (or `%LOCALAPPDATA%\SpotiTool\user_data`
+if installed in a read-only directory) contains `user_data.json` (accounts),
+`.spotify_cache_<user>` / `.spotify_cache` (OAuth tokens), `recent_songs_<user>.json`,
+`cover_cache/` and rotating `spotitool.log` files (diagnostics).
 
 ---
 
@@ -597,7 +600,7 @@ distribute a modified build, review how that interacts with your licensing plans
 
 ---
 
-## Development history (v0.1 → v1.0)
+## Development history (v0.1 → v1.1)
 
 - **Audio identification:** Google Speech Recognition was replaced with ShazamIO, then
   Spotify search was dropped in favour of the Spotify URI Shazam embeds in its
@@ -615,3 +618,11 @@ distribute a modified build, review how that interacts with your licensing plans
   replaced console-only `print` calls, the downloader's duplicated class methods
   were collapsed onto one implementation, dead code and a stale requirements file
   were removed, and tests plus CI were added.
+- **v1.1:** single-root CustomTkinter navigation with **Log Out** and per-user Spotify
+  cache & song-history isolation; case-insensitive account logins; regional (`intl-xx`)
+  and embedded Spotify URL parsing (fixing `recognize --add --playlist <url>`); working
+  GUI bitrate selector for both MP3 and M4A/AAC; short-track (<100 KB) download support,
+  safer Deezer matching, and accurate skipped-track reporting; Now Playing & podcast
+  episode support in stats; non-blocking playlist operations and first-save playlist
+  prompt; rotating log files, read-only install fallback, native PyInstaller audio
+  bundling, and an expanded 113-test regression suite.

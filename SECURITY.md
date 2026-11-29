@@ -34,7 +34,7 @@ telemetry, and no remote account system. The realistic threats are therefore:
 | Asset | Where it lives | Protection |
 |---|---|---|
 | App passwords | `user_data/user_data.json` | PBKDF2-HMAC-SHA256, 200,000 iterations, 16-byte random salt per user, constant-time comparison (`hmac.compare_digest`). Never stored or logged in plaintext. |
-| Spotify OAuth tokens | `user_data/.spotify_cache` | Stored by spotipy in plaintext JSON (standard for spotipy) — protected by your OS account permissions only. Useful lifetime: access token ~1 h, refresh token until revoked. |
+| Spotify OAuth tokens | `user_data/.spotify_cache_<user>` (and `.spotify_cache`) | Stored by spotipy in plaintext JSON (standard for spotipy), scoped per local account — protected by your OS account permissions only. Useful lifetime: access token ~1 h, refresh token until revoked. |
 | Spotify API credentials | env var / `.env` / `spotify_credentials.json` | Never written into source. All three locations are gitignored. |
 | Recently discovered songs, cover cache | `user_data/` | Non-sensitive; contains song metadata only. |
 | Downloaded audio | `Spotify FLAC Downloads/` | Your files, your responsibility. |
@@ -70,10 +70,13 @@ Additional hardening already in the code:
 6. **Dependencies use `>=` ranges**, so installs are not byte-reproducible. For
    reproducible builds, pin versions (`pip freeze > requirements.lock`) after a
    verified install.
-7. **A client secret was committed to this repository's git history before v1.0.**
-   Treat any secret from that history as compromised. Rotate it in the
-   [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
-   (**Settings → Reset secret**) and keep using your own credentials.
+7. **Sensitive files were committed to this repository's git history before v1.0.**
+   Early pre-v1.0 commits included a Spotify Client Secret as well as a legacy
+   Fernet key (`secret.key`) alongside `user_data.json`. Treat any secret or
+   password from that pre-v1.0 history as compromised: rotate the client secret in
+   the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
+   (**Settings → Reset secret**), change any password that was reused elsewhere,
+   and purge historical blobs with `git filter-repo` if hosting a public fork.
 
 ## Downloaded content
 

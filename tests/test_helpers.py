@@ -12,8 +12,8 @@ from spotifyProject.spotify_downloader import (
 )
 
 
-def test_version_is_one_zero():
-    assert __version__ == "1.0.0"
+def test_version_is_one_one():
+    assert __version__ == "1.1.0"
 
 
 class TestExtractSpotifyUri:
@@ -24,11 +24,19 @@ class TestExtractSpotifyUri:
              "spotify:playlist:0ZyG7KYBa5cT8oJua0V4jJ"),
             ("https://open.spotify.com/playlist/0ZyG7KYBa5cT8oJua0V4jJ?si=abc123",
              "spotify:playlist:0ZyG7KYBa5cT8oJua0V4jJ"),
+            ("https://open.spotify.com/intl-de/playlist/0ZyG7KYBa5cT8oJua0V4jJ?si=xyz",
+             "spotify:playlist:0ZyG7KYBa5cT8oJua0V4jJ"),
+            ("https://open.spotify.com/embed/track/1CfuBY3BDdKpooQ9L5zgUc",
+             "spotify:track:1CfuBY3BDdKpooQ9L5zgUc"),
+            ("https://open.spotify.com/user/spotify/playlist/0ZyG7KYBa5cT8oJua0V4jJ",
+             "spotify:playlist:0ZyG7KYBa5cT8oJua0V4jJ"),
             ("https://open.spotify.com/track/1CfuBY3BDdKpooQ9L5zgUc",
              "spotify:track:1CfuBY3BDdKpooQ9L5zgUc"),
             ("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy",
              "spotify:album:4aawyAB9vmqN3uQ7FjRGTy"),
             ("spotify:playlist:0ZyG7KYBa5cT8oJua0V4jJ",
+             "spotify:playlist:0ZyG7KYBa5cT8oJua0V4jJ"),
+            ("spotify:user:spotify:playlist:0ZyG7KYBa5cT8oJua0V4jJ",
              "spotify:playlist:0ZyG7KYBa5cT8oJua0V4jJ"),
             ("0ZyG7KYBa5cT8oJua0V4jJ", "spotify:playlist:0ZyG7KYBa5cT8oJua0V4jJ"),
         ],
@@ -36,7 +44,18 @@ class TestExtractSpotifyUri:
     def test_valid_inputs(self, raw, expected):
         assert extract_spotify_uri(raw) == expected
 
-    @pytest.mark.parametrize("raw", ["", "   ", None, "not a link", "https://example.com/x"])
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "",
+            "   ",
+            None,
+            "not a link",
+            "https://example.com/x",
+            "https://example.com/playlist/0ZyG7KYBa5cT8oJua0V4jJ",
+            "https://github.com/lcarlxx/spotiTool",
+        ],
+    )
     def test_invalid_inputs(self, raw):
         assert extract_spotify_uri(raw) is None
 
@@ -49,6 +68,10 @@ class TestSanitizeFilename:
             ('a<b>c:d"e|f?g*h', 'a_b_c_d_e_f_g_h'),
             ('trailing dots...', 'trailing dots'),
             ('trailing spaces   ', 'trailing spaces'),
+            ('...', 'untitled'),
+            ('   ', 'untitled'),
+            ('CON', '_CON'),
+            ('nul.mp3', '_nul.mp3'),
         ],
     )
     def test_sanitises(self, raw, expected):
@@ -65,6 +88,7 @@ class TestNormalizeString:
     def test_strips_bracketed_qualifiers(self):
         assert "remastered" not in normalize_string("Song (Remastered 2011)")
         assert normalize_string("Song (feat. Someone)") == "song"
+        assert normalize_string("Song [feat. Someone]") == "song"
 
     def test_lowercases_and_collapses_spaces(self):
         assert normalize_string("  Hello   World  ") == "hello world"
@@ -83,6 +107,7 @@ class TestExtensionFor:
             ("MP3 320kbps", "mp3"),
             ("m4a", "m4a"),
             ("aac", "m4a"),
+            ("M4A / AAC", "m4a"),
             ("wav", "wav"),
             ("", "mp3"),
         ],
@@ -98,6 +123,12 @@ class TestYdlConfig:
         opts, ext = get_ydl_config("mp3", bitrate, "/tmp/track")
         assert ext == "mp3"
         assert opts["postprocessors"][0]["preferredcodec"] == "mp3"
+
+    def test_aac_honors_custom_bitrate(self):
+        opts, ext = get_ydl_config("m4a", "128", "/tmp/track")
+        assert ext == "m4a"
+        assert opts["postprocessors"][0]["preferredquality"] == "128"
+        assert opts["postprocessor_args"]["extractaudio"] == ["-b:a", "128k"]
 
     @pytest.mark.parametrize(
         "fmt, ext, codec",

@@ -16,15 +16,33 @@ import asyncio
 import os
 import sys
 import tempfile
-
 import wave
+from pathlib import Path
+
 import sounddevice as sd
 
 from . import __version__
-from .config import CACHE_PATH, USER_DATA_DIR, get_spotify_credentials, validate_spotify_credentials
+from .auth import get_remembered_user
+from .config import (
+    CACHE_PATH,
+    PROJECT_ROOT,
+    USER_DATA_DIR,
+    get_cache_path,
+    get_spotify_credentials,
+    validate_spotify_credentials,
+)
 from .logging_setup import setup_logging
-from .music_recognition import _find_system_audio_device, _recognize_with_shazam
-from .spotify_auth import add_song_to_playlist, get_public_spotify_client, get_spotify_client
+from .music_recognition import (
+    _device_samplerate,
+    _find_system_audio_device,
+    _recognize_with_shazam,
+)
+from .spotify_auth import (
+    add_song_to_playlist,
+    get_public_spotify_client,
+    get_spotify_client,
+    parse_spotify_resource,
+)
 
 TIME_RANGES = {"short": "short_term", "medium": "medium_term", "long": "long_term"}
 
@@ -40,13 +58,52 @@ def _fail(msg: str) -> int:
     return 1
 
 
-def _spotify_for_reads():
-    """Use the cached OAuth session when present, else a public (no-login) client."""
+def _positive_int(name: str, max_val: int | None = None):
+    def _parse(raw: str) -> int:
+        try:
+            value = int(raw)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{name} must be an integer.")
+        if value <= 0:
+            raise argparse.ArgumentTypeError(f"{name} must be greater than 0.")
+        if max_val is not None and value > max_val:
+            raise argparse.ArgumentTypeError(f"{name} must be at most {max_val}.")
+        return value
+
+    return _parse
+
+
+def _active_oauth_cache(username: str | None = None) -> Path | None:
+    """Return an existing Spotify OAuth cache file if available."""
+    if username:
+        user_cache = get_cache_path(username)
+        if user_cache.exists():
+            return user_cache
     if CACHE_PATH.exists():
-        return get_spotify_client()
+        return CACHE_PATH
+    remembered = get_remembered_user()
+    if remembered:
+        rem_cache = get_cache_path(remembered)
+        if rem_cache.exists():
+            return rem_cache
+    return None
+
+
+def _spotify_for_reads(username: str | None = None):
+    """Use a cached OAuth session when present, else a public (no-login) client."""
+    cache = _active_oauth_cache(username)
+    if cache is not None:
+        return get_spotify_client(cache_path=cache)
     _out("ℹ️  No saved Spotify login found — using public API access "
-         "(run `login` for full read access).")
+         f"(run `{_prog_name()} login` for full read access).")
     return get_public_spotify_client()
+
+
+def _ms_to_time(ms: int | float | None) -> str:
+    if not ms or ms < 0:
+        return "0:00"
+    secs = int(ms / 1000)
+    return f"{secs // 60}:{secs % 60:02d}"
 
 
 # validate
@@ -69,14 +126,15 @@ def cmd_validate(args) -> int:
             missing.append("SPOTIPY_CLIENT_SECRET")
         _out(f"❌ Missing credentials: {', '.join(missing)}")
         _out("   Fix by EITHER setting these environment variables:")
-        _out("     setx SPOTIPY_CLIENT_ID \"your-id\"")
-        _out("     setx SPOTIPY_CLIENT_SECRET \"your-secret\"")
+        _out('     setx SPOTIPY_CLIENT_ID "your-id"')
+        _out('     setx SPOTIPY_CLIENT_SECRET "your-secret"')
         _out("   OR creating a file named spotify_credentials.json in:")
-        _out(f"     {USER_DATA_DIR.parent}")
+        _out(f"     {PROJECT_ROOT}")
     _out(f"   Redirect URI: {redirect_uri}")
 
     try:
         import shutil as _shutil
+
         if _shutil.which("ffmpeg"):
             _out("✅ ffmpeg found on PATH")
         else:
@@ -97,8 +155,9 @@ def cmd_validate(args) -> int:
     except Exception as exc:
         _out(f"⚠️  Audio device check failed: {exc}")
 
-    if CACHE_PATH.exists():
-        _out(f"✅ Spotify login cached ({CACHE_PATH})")
+    cached = _active_oauth_cache()
+    if cached is not None:
+        _out(f"✅ Spotify login cached ({cached})")
     else:
         _out(f"ℹ️  Not logged in yet — run `{_prog_name()} login`")
     _out(f"ℹ️  Data directory: {USER_DATA_DIR}")
@@ -124,14 +183,48 @@ def cmd_login(args) -> int:
 
 # stats
 
+def _first_artist_name(track: dict) -> str:
+    artists = track.get("artists") or []
+    if artists and artists[0].get("name"):
+        return artists[0]["name"]
+    return "Unknown Artist"
+
+
 def cmd_stats(args) -> int:
+    cache = _active_oauth_cache(getattr(args, "user", None))
+    if cache is None:
+        return _fail(
+            f"Spotify login required to view listening stats.\n"
+            f"   Run: {_prog_name()} login"
+        )
     try:
-        sp = _spotify_for_reads()
+        sp = get_spotify_client(cache_path=cache)
     except Exception as exc:
         return _fail(str(exc))
 
     time_range = TIME_RANGES[args.range]
     failures = 0
+
+    # Now Playing
+    _out("\n▶️  Now Playing")
+    _out("-" * 52)
+    try:
+        playback = sp.current_playback(additional_types="episode")
+        if playback and playback.get("item"):
+            item = playback["item"]
+            icon = "▶️" if playback.get("is_playing") else "⏸️"
+            prog = _ms_to_time(playback.get("progress_ms"))
+            dur = _ms_to_time(item.get("duration_ms"))
+            if item.get("type") == "episode":
+                creator = (item.get("show") or {}).get("name") or "Podcast"
+            else:
+                creator = _first_artist_name(item)
+            _out(f"{icon} {item.get('name', 'Unknown')} — {creator}  ({prog} / {dur})")
+        else:
+            _out("Nothing is currently playing.")
+    except Exception as exc:
+        failures += 1
+        _out(f"⚠️  Could not load playback state: {exc}")
 
     def section(title: str, fetch, render) -> None:
         nonlocal failures
@@ -148,8 +241,10 @@ def cmd_stats(args) -> int:
             failures += 1
             msg = str(exc)
             if any(code in msg for code in ("401", "403")) or "scope" in msg.lower():
-                _out("⚠️  Not available with the current login.\n"
-                     f"    Run: {_prog_name()} login")
+                _out(
+                    "⚠️  Not available with the current login.\n"
+                    f"    Run: {_prog_name()} login --force"
+                )
             else:
                 _out(f"⚠️  Could not load: {msg}")
 
@@ -157,8 +252,8 @@ def cmd_stats(args) -> int:
         f"🎨 Top Artists ({args.range})",
         lambda: sp.current_user_top_artists(limit=10, time_range=time_range).get("items", []),
         lambda items: [
-            f"{i:>2}. {a['name']}" + (f"  ({', '.join(a.get('genres', [])[:3])})"
-                                      if a.get("genres") else "")
+            f"{i:>2}. {a.get('name', 'Unknown')}"
+            + (f"  ({', '.join(a.get('genres', [])[:3])})" if a.get("genres") else "")
             for i, a in enumerate(items, 1)
         ],
     )
@@ -166,7 +261,7 @@ def cmd_stats(args) -> int:
         "🎵 Top Tracks",
         lambda: sp.current_user_top_tracks(limit=10, time_range=time_range).get("items", []),
         lambda items: [
-            f"{i:>2}. {t['name']} — {t['artists'][0]['name']}"
+            f"{i:>2}. {t.get('name', 'Unknown')} — {_first_artist_name(t)}"
             for i, t in enumerate(items, 1)
         ],
     )
@@ -174,8 +269,10 @@ def cmd_stats(args) -> int:
         "🕒 Recently Played",
         lambda: sp.current_user_recently_played(limit=10).get("items", []),
         lambda items: [
-            f"• {it['track']['name']} — {it['track']['artists'][0]['name']}"
+            f"• {(it.get('track') or {}).get('name', 'Unknown')} — "
+            f"{_first_artist_name(it.get('track') or {})}"
             for it in items
+            if it.get("track")
         ],
     )
     return 0 if failures == 0 else 1
@@ -192,7 +289,7 @@ def _write_wav(path: str, samplerate: int, recording) -> None:
         handle.writeframes(recording.tobytes())
 
 
-def _record(duration: int, samplerate: int, source: str) -> str:
+def _record(duration: int, samplerate: int | None, source: str) -> str:
     """Record audio and return the path to a temporary WAV file."""
     if source == "system":
         device = _find_system_audio_device()
@@ -204,21 +301,27 @@ def _record(duration: int, samplerate: int, source: str) -> str:
     else:
         device = None  # default microphone
 
+    effective_sr = samplerate or _device_samplerate(device, 44100)
     _out(f"🎙️  Recording {duration}s via {source} — play the song now!")
-    recording = sd.rec(int(duration * samplerate), samplerate=samplerate,
-                       channels=1, dtype="int16", device=device)
+    recording = sd.rec(
+        int(duration * effective_sr),
+        samplerate=effective_sr,
+        channels=1,
+        dtype="int16",
+        device=device,
+    )
     sd.wait()
 
     tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
     tmp.close()
-    _write_wav(tmp.name, samplerate, recording)
+    _write_wav(tmp.name, effective_sr, recording)
     return tmp.name
 
 
-def _resolve_track_uri(title: str, artist: str) -> str | None:
+def _resolve_track_uri(title: str, artist: str, username: str | None = None) -> str | None:
     """Find a spotify:track: URI when Shazam did not embed one."""
     try:
-        sp = _spotify_for_reads()
+        sp = _spotify_for_reads(username)
         for query in (f'track:"{title}" artist:"{artist}"', f"{title} {artist}"):
             try:
                 items = sp.search(q=query, type="track", limit=5).get("tracks", {}).get("items", [])
@@ -229,8 +332,8 @@ def _resolve_track_uri(title: str, artist: str) -> str | None:
             target_title = title.lower().strip()
             target_artist = artist.lower().strip()
             for item in items:
-                name = item["name"].lower().strip()
-                owner = item["artists"][0]["name"].lower().strip()
+                name = (item.get("name") or "").lower().strip()
+                owner = _first_artist_name(item).lower().strip()
                 if name == target_title and owner == target_artist:
                     return item["uri"]
             return items[0]["uri"]
@@ -241,7 +344,7 @@ def _resolve_track_uri(title: str, artist: str) -> str | None:
 
 def cmd_recognize(args) -> int:
     try:
-        path = _record(args.duration, 44100, args.source)
+        path = _record(args.duration, None, args.source)
     except Exception as exc:
         return _fail(str(exc))
 
@@ -273,7 +376,7 @@ def cmd_recognize(args) -> int:
         _out(f"   Spotify URI: {uri}")
     else:
         _out("   No Spotify link in the Shazam result — searching Spotify…")
-        uri = _resolve_track_uri(title, artist)
+        uri = _resolve_track_uri(title, artist, username=args.user)
         _out(f"   Spotify URI: {uri}" if uri else "   ❌ Not found on Spotify either")
 
     if args.add:
@@ -282,14 +385,18 @@ def cmd_recognize(args) -> int:
         playlist_ref = args.playlist
         if not playlist_ref and args.user:
             from .auth import get_user_playlist
+
             playlist_ref = get_user_playlist(args.user)
             if not playlist_ref:
-                return _fail(f"User '{args.user}' has no saved playlist. "
-                             "Pick one in the GUI, or pass --playlist <id|link>.")
+                return _fail(
+                    f"User '{args.user}' has no saved playlist. "
+                    "Pick one in the GUI, or pass --playlist <id|link>."
+                )
         if not playlist_ref:
             return _fail("To add the song, pass --user NAME or --playlist ID.")
         try:
-            sp = get_spotify_client()
+            cache = _active_oauth_cache(args.user)
+            sp = get_spotify_client(cache_path=cache) if cache else get_spotify_client(username=args.user)
             used_id = add_song_to_playlist(sp, uri, playlist_ref)
             _out(f"✅ Added '{title}' to playlist {used_id}")
         except Exception as exc:
@@ -303,9 +410,10 @@ def cmd_download(args) -> int:
     from .spotify_downloader import download_track
 
     url = args.url.strip()
-    if not (url.startswith("spotify:") or "open.spotify.com" in url):
+    parsed = parse_spotify_resource(url, default_type=None)
+    if not parsed or parsed[0] not in ("track", "album", "playlist"):
         return _fail(
-            "That doesn't look like a Spotify link.\n"
+            "That doesn't look like a supported Spotify link.\n"
             "   Examples:\n"
             "     https://open.spotify.com/track/<id>\n"
             "     https://open.spotify.com/album/<id>\n"
@@ -329,8 +437,10 @@ def cmd_download(args) -> int:
         return _fail(str(exc))
 
     _out(f"\n📁 Location: {result['target_dir']}")
-    _out(f"✅ Downloaded: {result['success']}   ⏭️  Skipped: {result['skipped']}"
-         f"   ❌ Failed: {result['failed']}")
+    _out(
+        f"✅ Downloaded: {result['success']}   ⏭️  Skipped: {result['skipped']}"
+        f"   ❌ Failed: {result['failed']}"
+    )
     for err in result["errors"][:5]:
         _out(f"   • {err}")
     return 0 if result["failed"] == 0 else 1
@@ -353,9 +463,14 @@ def cmd_gui(args) -> int:
 # argument parsing
 
 def _prog_name() -> str:
-    """Show the real executable name when frozen, the module path otherwise."""
+    """Show the real executable/script name when invoked directly, else module path."""
     if getattr(sys, "frozen", False):
         return os.path.basename(sys.executable)
+    argv0 = os.path.basename(sys.argv[0] or "").lower()
+    if argv0 in ("spotitool", "spotitool.exe", "spotitool-script.py"):
+        return "spotitool"
+    if argv0 == "run_cli.py":
+        return "python run_cli.py"
     return "python -m spotifyProject"
 
 
@@ -371,20 +486,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_val.set_defaults(func=cmd_validate)
 
     p_login = sub.add_parser("login", help="Log in to Spotify once and cache the token")
-    p_login.add_argument("--force", action="store_true",
-                         help="Ignore the cached token and log in again")
+    p_login.add_argument(
+        "--force", action="store_true", help="Ignore the cached token and log in again"
+    )
     p_login.set_defaults(func=cmd_login)
 
-    p_stats = sub.add_parser("stats", help="Show top artists, top tracks and recently played")
-    p_stats.add_argument("--range", choices=list(TIME_RANGES), default="short",
-                         help="Time range (default: short)")
+    p_stats = sub.add_parser(
+        "stats", help="Show now playing, top artists, top tracks and recently played"
+    )
+    p_stats.add_argument(
+        "--range", choices=list(TIME_RANGES), default="short", help="Time range (default: short)"
+    )
+    p_stats.add_argument(
+        "--user", default=None, help="Optional app username whose Spotify session to use"
+    )
     p_stats.set_defaults(func=cmd_stats)
 
     p_rec = sub.add_parser("recognize", help="Identify the song that is currently playing")
-    p_rec.add_argument("--source", choices=["system", "mic"], default="system",
-                       help="Audio source (default: system)")
-    p_rec.add_argument("--duration", type=int, default=10,
-                       help="Recording length in seconds (default: 10)")
+    p_rec.add_argument(
+        "--source", choices=["system", "mic"], default="system", help="Audio source (default: system)"
+    )
+    p_rec.add_argument(
+        "--duration",
+        type=_positive_int("--duration", max_val=120),
+        default=10,
+        help="Recording length in seconds (1-120, default: 10)",
+    )
     p_rec.add_argument("--add", action="store_true", help="Add the found song to a playlist")
     p_rec.add_argument("--user", help="App username whose saved playlist to use (with --add)")
     p_rec.add_argument("--playlist", help="Playlist ID or link to add to (with --add)")
@@ -393,13 +520,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_dl = sub.add_parser("download", help="Download a track, album or playlist")
     p_dl.add_argument("url", help="Spotify track, album or playlist URL")
     p_dl.add_argument("--format", choices=["flac", "mp3", "m4a", "wav"], default="flac")
-    p_dl.add_argument("--bitrate", type=int, default=320,
-                      help="Bitrate for lossy formats (default: 320)")
-    p_dl.add_argument("--out", default=None, help="Output directory (default: ./Spotify FLAC Downloads)")
-    p_dl.add_argument("--cookies-from-browser", default=None,
-                      metavar="BROWSER",
-                      help="Use browser cookies for YouTube (chrome, edge, firefox, …) "
-                           "if downloads are blocked with HTTP 403")
+    p_dl.add_argument(
+        "--bitrate",
+        type=_positive_int("--bitrate", max_val=320),
+        default=320,
+        help="Bitrate for lossy formats in kbps (default: 320)",
+    )
+    p_dl.add_argument(
+        "--out", default=None, help="Output directory (default: ./Spotify FLAC Downloads)"
+    )
+    p_dl.add_argument(
+        "--cookies-from-browser",
+        default=None,
+        metavar="BROWSER",
+        help="Use browser cookies for YouTube (chrome, edge, firefox, …) "
+             "if downloads are blocked with HTTP 403",
+    )
     p_dl.set_defaults(func=cmd_download)
 
     p_gui = sub.add_parser("gui", help="Launch the desktop application")

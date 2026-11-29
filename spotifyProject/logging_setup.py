@@ -6,12 +6,15 @@ packaged windowed executable, where there is no console to print to.
 from __future__ import annotations
 
 import logging
+from logging.handlers import RotatingFileHandler
 import sys
 
 from .config import USER_DATA_DIR
 
 LOG_FILE = USER_DATA_DIR / "spotitool.log"
 _FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
+_MAX_LOG_BYTES = 2_000_000  # ~2 MB per file
+_BACKUP_COUNT = 3
 
 
 def setup_logging(level: int = logging.INFO, log_file=LOG_FILE) -> logging.Logger:
@@ -25,11 +28,16 @@ def setup_logging(level: int = logging.INFO, log_file=LOG_FILE) -> logging.Logge
 
     try:
         log_file.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = logging.FileHandler(log_file, encoding="utf-8")
+        file_handler = RotatingFileHandler(
+            log_file,
+            maxBytes=_MAX_LOG_BYTES,
+            backupCount=_BACKUP_COUNT,
+            encoding="utf-8",
+        )
         file_handler.setFormatter(formatter)
         root.addHandler(file_handler)
     except OSError:
-        # Read only location: keep running with console logging only.
+        # Read-only location: keep running with console logging only.
         pass
 
     # A windowed PyInstaller build has no stdout/stderr to attach to.

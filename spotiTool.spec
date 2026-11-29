@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller build spec for SpotiTool v1.0.
+"""PyInstaller build spec for SpotiTool v1.1.
 
 Builds TWO executables from the same codebase:
 
@@ -20,8 +20,10 @@ from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_sub
 PROJECT_ROOT = Path(SPECPATH).resolve()
 PACKAGE_DIR = PROJECT_ROOT / "spotifyProject"
 
-# ── Bundled data files ────────────────────────────────────────────────────────
+# ── Bundled data files & native binaries ──────────────────────────────────────
 datas = []
+binaries = []
+hiddenimports = []
 
 # CustomTkinter ships themes + fonts as data files
 try:
@@ -34,19 +36,18 @@ logo = PACKAGE_DIR / "spotiTool_logo-blurred.png"
 if logo.is_file():
     datas.append((str(logo), "spotifyProject"))
 
-# yt-dlp ships data/plugins that are resolved at runtime
-try:
-    _yt_datas, _yt_binaries, _yt_hidden = collect_all("yt_dlp")
-    datas += _yt_datas
-    binaries = _yt_binaries
-    yt_hidden = _yt_hidden
-except Exception:
-    binaries = []
-    yt_hidden = []
+# Packages with dynamic plugins, native PortAudio/Rust binaries, or runtime data
+for pkg in ("yt_dlp", "sounddevice", "_sounddevice_data", "shazamio", "shazamio_core"):
+    try:
+        _d, _b, _h = collect_all(pkg)
+        datas += _d
+        binaries += _b
+        hiddenimports += _h
+    except Exception:
+        pass
 
 # ── Hidden imports ────────────────────────────────────────────────────────────
-hiddenimports = list(yt_hidden)
-for package in ("shazamio", "mutagen", "sounddevice", "spotipy", "PIL"):
+for package in ("mutagen", "spotipy", "PIL", "spotifyProject"):
     try:
         hiddenimports += collect_submodules(package)
     except Exception:
@@ -56,6 +57,7 @@ hiddenimports += [
     "spotifyProject",
     "spotifyProject.cli",
     "spotifyProject.config",
+    "spotifyProject.logging_setup",
     "spotifyProject.auth",
     "spotifyProject.homepage",
     "spotifyProject.main",
@@ -67,6 +69,7 @@ hiddenimports += [
     "tkinter.messagebox",
     "tkinter.filedialog",
 ]
+hiddenimports = list(dict.fromkeys(hiddenimports))
 
 # Exclude heavy/unused libraries to keep the bundle smaller
 excludes = [
