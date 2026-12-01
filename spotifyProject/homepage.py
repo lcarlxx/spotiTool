@@ -1,31 +1,15 @@
 from tkinter import messagebox
 
 import customtkinter as ctk
-from PIL import Image
 
+from . import __version__, theme
 from .auth import clear_remember_me
-from .config import RESOURCE_DIR
 from .spotify_auth import get_spotify_client
 
-# Color Palette
-BG_COLOR       = "#232723"
-PRIMARY        = "#62d089"
-TEXT_PRIMARY   = "#e1ece3"
-SECONDARY      = "#457e59"
-TEXT_SECONDARY = "#a8b2a8"
-DISABLED_COLOR = "#3a4d3a"
 
-# Logo loader
-_LOGO_PATH = RESOURCE_DIR / "spotiTool_logo-blurred.png"
-
-
-def _load_logo(size: tuple[int, int]) -> ctk.CTkImage | None:
-    """Return a CTkImage of the SpotiTool logo at the requested size, or None."""
-    try:
-        img = Image.open(_LOGO_PATH).resize(size, Image.Resampling.LANCZOS)
-        return ctk.CTkImage(light_image=img, dark_image=img, size=size)
-    except Exception:
-        return None
+def _load_logo(size: tuple[int, int], variant: str = "mark") -> ctk.CTkImage | None:
+    """Return a crisp CTkImage of the SpotiTool logo at the requested size, or None."""
+    return theme.load_brand_logo(size, variant=variant)
 
 
 class HomePage:
@@ -35,6 +19,10 @@ class HomePage:
         self.sp = sp if sp is not None else get_spotify_client(username=username)
         self._on_logout = on_logout
         self._logo_img = None
+        self._about_win = None
+        self._about_logo_img = None
+        self._active = True
+        self._pending_after_id: str | None = None
         self._buttons: list[ctk.CTkButton] = []
         # key -> (toplevel_window, close_callable)
         self._open_tools: dict[str, tuple[ctk.CTkToplevel, object]] = {}
@@ -45,115 +33,266 @@ class HomePage:
             except Exception:
                 pass
 
-        self.root.title("SpotiTool - Home")
-        self.root.geometry("650x550")
-        self.root.configure(fg_color=BG_COLOR)
-        self.root.resizable(False, False)
+        self.root.title("SpotiTool")
+        self.root.geometry("600x430")
+        self.root.configure(fg_color=theme.BG_APP)
+        self.root.resizable(True, True)
         self.root.protocol("WM_DELETE_WINDOW", self._on_root_close)
+        theme.apply_window_icon(self.root)
 
         self.build_ui()
+        try:
+            self.root.update_idletasks()
+            scale = float(ctk.ScalingTracker.get_window_scaling(self.root) or 1.0)
+            req_w = max(580, int(round(self.root.winfo_reqwidth() / scale)) + 16)
+            req_h = int(round(self.root.winfo_reqheight() / scale)) + 4
+            self.root.geometry(f"{req_w}x{req_h}")
+            self.root.minsize(req_w, req_h)
+        except Exception:
+            pass
 
     def build_ui(self):
-        # Header Bar
-        header = ctk.CTkFrame(self.root, fg_color=BG_COLOR, corner_radius=0)
-        header.pack(fill="x", pady=15)
+        # Quiet Top Bar
+        header = ctk.CTkFrame(
+            self.root,
+            fg_color=theme.BG_SURFACE,
+            corner_radius=0,
+        )
+        header.pack(fill="x")
 
-        # Logo + fallback wordmark on the left
-        brand_frame = ctk.CTkFrame(header, fg_color=BG_COLOR)
-        brand_frame.pack(side="left", padx=25)
+        header_inner = ctk.CTkFrame(header, fg_color="transparent")
+        header_inner.pack(fill="x", padx=theme.SPACE_LG, pady=12)
 
-        self._logo_img = _load_logo((100, 100))
+        brand_frame = ctk.CTkFrame(header_inner, fg_color="transparent")
+        brand_frame.pack(side="left")
+
+        self._logo_img = _load_logo((32, 32), variant="mark")
         if self._logo_img:
             ctk.CTkLabel(
-                brand_frame, image=self._logo_img, text="", fg_color=BG_COLOR
-            ).pack(side="left", padx=(0, 8))
+                brand_frame, image=self._logo_img, text="", fg_color="transparent"
+            ).pack(side="left", padx=(0, 12))
         else:
-            ctk.CTkLabel(
-                brand_frame, text="🎵",
-                font=ctk.CTkFont("Helvetica", 28),
-                fg_color=BG_COLOR, text_color=PRIMARY,
-            ).pack(side="left", padx=(0, 4))
+            ic = theme.get_icon("music", size=24)
+            ctk.CTkLabel(brand_frame, image=ic, text="", fg_color="transparent").pack(
+                side="left", padx=(0, 12)
+            )
 
-            ctk.CTkLabel(
-                brand_frame, text="SpotiTool",
-                font=ctk.CTkFont("Helvetica", 26, weight="bold"),
-                fg_color=BG_COLOR, text_color=PRIMARY,
-            ).pack(side="left")
+        title_stack = ctk.CTkFrame(brand_frame, fg_color="transparent")
+        title_stack.pack(side="left")
+        ctk.CTkLabel(
+            title_stack,
+            text="SpotiTool",
+            font=theme.font_title(),
+            text_color=theme.TEXT_PRIMARY,
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            title_stack,
+            text=self.username,
+            font=theme.font_caption(),
+            text_color=theme.TEXT_SECONDARY,
+        ).pack(anchor="w")
 
-        actions_frame = ctk.CTkFrame(header, fg_color=BG_COLOR)
-        actions_frame.pack(side="right", padx=25)
+        actions_frame = ctk.CTkFrame(header_inner, fg_color="transparent")
+        actions_frame.pack(side="right")
+
+        theme_icon = theme.get_icon("theme", size=theme.ICON_SIZE)
+        self._theme_btn = ctk.CTkButton(
+            actions_frame,
+            text="Theme",
+            image=theme_icon,
+            compound="left",
+            font=theme.font_caption(),
+            fg_color=theme.BTN_SECONDARY,
+            hover_color=theme.BTN_SECONDARY_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            width=84,
+            height=32,
+            corner_radius=theme.RADIUS_SM,
+            command=self._handle_theme_toggle,
+        )
+        self._theme_btn.pack(side="left", padx=(0, theme.SPACE_SM))
 
         ctk.CTkButton(
-            actions_frame, text="About",
-            font=ctk.CTkFont("Helvetica", 12),
-            fg_color=TEXT_SECONDARY, hover_color=SECONDARY,
-            text_color=BG_COLOR, width=70, height=30,
+            actions_frame,
+            text="About",
+            font=theme.font_caption(),
+            fg_color=theme.BTN_SECONDARY,
+            hover_color=theme.BTN_SECONDARY_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            width=64,
+            height=32,
+            corner_radius=theme.RADIUS_SM,
             command=self.show_about,
-        ).pack(side="left", padx=(0, 8))
+        ).pack(side="left", padx=(0, theme.SPACE_SM))
 
-        ctk.CTkButton(
-            actions_frame, text="Log Out",
-            font=ctk.CTkFont("Helvetica", 12),
-            fg_color="#535353", hover_color="#c0392b",
-            text_color=TEXT_PRIMARY, width=76, height=30,
+        self._logout_btn = ctk.CTkButton(
+            actions_frame,
+            text="Log out",
+            font=theme.font_caption(),
+            fg_color=theme.BTN_SECONDARY,
+            hover_color=theme.DANGER,
+            text_color=theme.TEXT_PRIMARY,
+            width=72,
+            height=32,
+            corner_radius=theme.RADIUS_SM,
             command=self.logout,
+        )
+        self._logout_btn.pack(side="left")
+
+        theme.make_divider(self.root).pack(fill="x")
+
+        # Main Content Container
+        body = ctk.CTkFrame(self.root, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=theme.SPACE_LG, pady=(theme.SPACE_LG, theme.SPACE_MD))
+
+        top_meta = ctk.CTkFrame(body, fg_color="transparent")
+        top_meta.pack(fill="x", pady=(0, theme.SPACE_SM))
+
+        ctk.CTkLabel(
+            top_meta,
+            text="Tools",
+            font=theme.font_section(),
+            text_color=theme.TEXT_SECONDARY,
         ).pack(side="left")
 
-        # Welcome Message
-        ctk.CTkLabel(
-            self.root, text=f"Welcome back, {self.username}! 👋🏾",
-            font=ctk.CTkFont("Helvetica", 15),
-            text_color=TEXT_PRIMARY,
-        ).pack(pady=40)
-
-        ctk.CTkLabel(
-            self.root, text="Available Tools",
-            font=ctk.CTkFont("Helvetica", 16, weight="bold"),
-            text_color=TEXT_PRIMARY,
-        ).pack(pady=(0, 15))
-
-        # Status shown while a tool window is opening
         self._status_label = ctk.CTkLabel(
-            self.root, text="",
-            font=ctk.CTkFont("Helvetica", 11),
-            text_color=TEXT_SECONDARY,
+            top_meta,
+            text="",
+            font=theme.font_caption(),
+            text_color=theme.TEXT_SECONDARY,
         )
-        self._status_label.pack(pady=(0, 5))
+        self._status_label.pack(side="right")
 
-        # Feature Buttons
-        button_specs = [
-            ("Music Recognition 🎙️", self.launch_recognition),
-            ("Spotify Stats 📝",      self.launch_stats),
-            ("Spotify Downloader 🎶", self.launch_stm),
+        # Single unified surface with hairline row dividers (replaces stacked card chrome)
+        tool_list = ctk.CTkFrame(
+            body,
+            fg_color=theme.BG_SURFACE,
+            corner_radius=theme.RADIUS_MD,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+        )
+        tool_list.pack(fill="x")
+
+        tool_specs = [
+            (
+                "mic",
+                "Music Recognition",
+                "Identify songs from microphone, system audio, or both.",
+                self.launch_recognition,
+            ),
+            (
+                "stats",
+                "Listening Stats",
+                "Live playback, top artists, top tracks, and recent history.",
+                self.launch_stats,
+            ),
+            (
+                "download",
+                "Audio Downloader",
+                "Download tracks, albums, and playlists in six audio formats.",
+                self.launch_stm,
+            ),
         ]
 
-        for text, cmd in button_specs:
+        chevron_ic = theme.get_icon(
+            "chevron_right",
+            size=theme.ICON_SIZE,
+            light_color=theme.ICON_LIGHT_MUTED,
+            dark_color=theme.ICON_DARK_MUTED,
+        )
+
+        for idx, (icon_name, title, subtitle, cmd) in enumerate(tool_specs):
+            if idx > 0:
+                theme.make_divider(tool_list).pack(fill="x", padx=theme.SPACE_MD)
+
+            row_frame = ctk.CTkFrame(
+                tool_list,
+                fg_color="transparent",
+                corner_radius=theme.RADIUS_SM,
+            )
+            row_frame.pack(fill="x", padx=theme.SPACE_SM, pady=theme.SPACE_SM)
+            theme.attach_card_hover(
+                row_frame, normal_color="transparent", hover_color=theme.BG_CARD
+            )
+
+            inner = ctk.CTkFrame(row_frame, fg_color="transparent")
+            inner.pack(fill="x", padx=12, pady=12)
+
+            ic = theme.get_icon(
+                icon_name,
+                size=theme.ICON_SIZE,
+                light_color=theme.ICON_LIGHT_MUTED,
+                dark_color=theme.ICON_DARK_MUTED,
+            )
+            icon_lbl = ctk.CTkLabel(
+                inner, image=ic, text="", fg_color="transparent", width=24
+            )
+            icon_lbl.pack(side="left", padx=(0, 12))
+
+            text_col = ctk.CTkFrame(inner, fg_color="transparent")
+            text_col.pack(side="left", fill="x", expand=True)
+            title_lbl = ctk.CTkLabel(
+                text_col,
+                text=title,
+                font=theme.font_body_bold(),
+                text_color=theme.TEXT_PRIMARY,
+                anchor="w",
+            )
+            title_lbl.pack(anchor="w")
+            sub_lbl = ctk.CTkLabel(
+                text_col,
+                text=subtitle,
+                font=theme.font_caption(),
+                text_color=theme.TEXT_SECONDARY,
+                anchor="w",
+            )
+            sub_lbl.pack(anchor="w", pady=(2, 0))
+
             btn = ctk.CTkButton(
-                self.root, text=text,
-                font=ctk.CTkFont("Helvetica", 14, weight="bold"),
-                fg_color=PRIMARY, hover_color=SECONDARY,
-                text_color=BG_COLOR,
-                width=350, height=45, corner_radius=8,
+                inner,
+                text="Open",
+                image=chevron_ic,
+                compound="right",
+                font=theme.font_caption(),
+                fg_color=theme.BTN_SECONDARY,
+                hover_color=theme.BTN_SECONDARY_HOVER,
+                text_color=theme.TEXT_PRIMARY,
+                width=80,
+                height=32,
+                corner_radius=theme.RADIUS_SM,
                 command=cmd,
             )
-            btn.pack(pady=10)
+            btn.pack(side="right", padx=(12, 0))
             self._buttons.append(btn)
 
-    # Button & window state helpers
+            for click_target in (row_frame, inner, icon_lbl, text_col, title_lbl, sub_lbl):
+                click_target.bind("<Button-1>", lambda _e, action=cmd: action())
+
+        ctk.CTkLabel(
+            body,
+            text="Press Esc inside any tool to return here.",
+            font=theme.font_caption(),
+            text_color=theme.TEXT_MUTED,
+        ).pack(anchor="w", pady=(12, 0))
+
+    def _handle_theme_toggle(self):
+        new_mode = theme.toggle_appearance_mode()
+        if self._status_label.winfo_exists():
+            self._status_label.configure(text=f"{new_mode} theme")
 
     def _set_buttons_loading(self, active_label: str):
-        """Disable all feature buttons briefly while a tool window initializes."""
         for btn in self._buttons:
-            btn.configure(state="disabled", fg_color=DISABLED_COLOR)
-        self._status_label.configure(text=f"Opening {active_label}...")
+            if btn.winfo_exists():
+                btn.configure(state="disabled", fg_color=theme.BTN_DISABLED)
+        if self._status_label.winfo_exists():
+            self._status_label.configure(text=f"Opening {active_label}…")
 
     def _restore_buttons(self):
-        """Re-enable all feature buttons once a tool window is ready."""
-        if not self.root.winfo_exists():
+        if not self._active or not self.root.winfo_exists():
             return
         for btn in self._buttons:
             if btn.winfo_exists():
-                btn.configure(state="normal", fg_color=PRIMARY)
+                btn.configure(state="normal", fg_color=theme.BTN_SECONDARY)
         if self._status_label.winfo_exists():
             self._status_label.configure(text="")
 
@@ -173,17 +312,46 @@ class HomePage:
         self._open_tools.pop(key, None)
         return False
 
+    def _return_to_home(self):
+        """Restore and focus the workspace window after returning from a tool screen."""
+        if not self._active:
+            return
+        try:
+            if self.root.winfo_exists():
+                self.root.deiconify()
+                self.root.lift()
+                self.root.focus_force()
+        except Exception:
+            pass
+
     def _launch_tool_window(self, key: str, label: str, factory):
+        if not self._active:
+            return
         if self._focus_existing_tool(key):
             return
         self._set_buttons_loading(label)
 
         def open_tool():
-            if not self.root.winfo_exists():
+            self._pending_after_id = None
+            if not self._active or not self.root.winfo_exists():
                 return
             win = ctk.CTkToplevel(self.root)
+            tool_holder: dict[str, object] = {}
+
+            def close_tool():
+                self._open_tools.pop(key, None)
+                tool_obj = tool_holder.get("tool")
+                close_fn = getattr(tool_obj, "close", None)
+                if callable(close_fn):
+                    close_fn()
+                elif win.winfo_exists():
+                    win.destroy()
+                self._restore_buttons()
+                self._return_to_home()
+
             try:
-                tool = factory(win)
+                tool = factory(win, close_tool)
+                tool_holder["tool"] = tool
             except Exception as exc:
                 try:
                     win.destroy()
@@ -193,23 +361,25 @@ class HomePage:
                 messagebox.showerror("Error", f"Could not open {label}:\n{exc}")
                 return
 
-            def close_tool():
-                self._open_tools.pop(key, None)
-                close_fn = getattr(tool, "close", None)
-                if callable(close_fn):
-                    close_fn()
-                elif win.winfo_exists():
-                    win.destroy()
-                self._restore_buttons()
-
             self._open_tools[key] = (win, close_tool)
             win.protocol("WM_DELETE_WINDOW", close_tool)
             self._restore_buttons()
-            win.after(80, lambda: (win.lift(), win.focus_force()) if win.winfo_exists() else None)
+            win.after(
+                80,
+                lambda: (win.lift(), win.focus_force())
+                if self._active and win.winfo_exists()
+                else None,
+            )
 
-        self.root.after(50, open_tool)
+        self._pending_after_id = self.root.after(40, open_tool)
 
     def _close_all_tools(self):
+        if self._pending_after_id is not None:
+            try:
+                self.root.after_cancel(self._pending_after_id)
+            except Exception:
+                pass
+            self._pending_after_id = None
         for key, (win, close_fn) in list(self._open_tools.items()):
             self._open_tools.pop(key, None)
             try:
@@ -221,6 +391,7 @@ class HomePage:
                 pass
 
     def _on_root_close(self):
+        self._active = False
         self._close_all_tools()
         try:
             self.root.destroy()
@@ -230,29 +401,30 @@ class HomePage:
     # Tool launchers
 
     def launch_recognition(self):
-        def build(win):
+        def build(win, on_back):
             from .music_recognition import MusicRecognitionTool
-            return MusicRecognitionTool(win, self.sp, self.username)
+            return MusicRecognitionTool(win, self.sp, self.username, on_back=on_back)
 
         self._launch_tool_window("recognition", "Music Recognition", build)
 
     def launch_stats(self):
-        def build(win):
+        def build(win, on_back):
             from .spotify_stats import SpotifyStatsPage
-            return SpotifyStatsPage(win, self.sp, self.username)
+            return SpotifyStatsPage(win, self.sp, self.username, on_back=on_back)
 
         self._launch_tool_window("stats", "Spotify Stats", build)
 
     def launch_stm(self):
-        def build(win):
+        def build(win, on_back):
             from .spotify_downloader import ConversionTool
-            return ConversionTool(win, self.sp)
+            return ConversionTool(win, self.sp, on_back=on_back)
 
         self._launch_tool_window("downloader", "Spotify Downloader", build)
 
     # Logout & About
 
     def logout(self):
+        self._active = False
         self._close_all_tools()
         clear_remember_me(self.username)
         if callable(self._on_logout):
@@ -262,11 +434,87 @@ class HomePage:
             LoginScreen(self.root)
 
     def show_about(self):
-        messagebox.showinfo(
-            "About",
-            "This is SpotiTool, a Spotify companion app.\n\n"
-            "• Identify songs using your microphone or system audio\n"
-            "• View your Spotify listening stats\n"
-            "• Download songs in multiple audio formats\n\n"
-            "Built with Python, CustomTkinter & Spotify API",
-        )
+        if self._about_win is not None:
+            try:
+                if self._about_win.winfo_exists():
+                    self._about_win.lift()
+                    self._about_win.focus_force()
+                    return self._about_win
+            except Exception:
+                pass
+            self._about_win = None
+
+        dialog = ctk.CTkToplevel(self.root)
+        self._about_win = dialog
+        dialog.title("About SpotiTool")
+        dialog.geometry("420x360")
+        dialog.resizable(False, False)
+        dialog.configure(fg_color=theme.BG_SURFACE)
+        dialog.transient(self.root)
+        theme.apply_window_icon(dialog)
+
+        def close_about(_e=None):
+            self._about_win = None
+            try:
+                if dialog.winfo_exists():
+                    dialog.destroy()
+            except Exception:
+                pass
+            return "break"
+
+        dialog.protocol("WM_DELETE_WINDOW", close_about)
+        dialog.bind("<Escape>", close_about)
+        setattr(dialog, "_escape_nav_handler", close_about)
+
+        body = ctk.CTkFrame(dialog, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=24, pady=20)
+
+        self._about_logo_img = _load_logo((108, 108), variant="full")
+        if self._about_logo_img:
+            ctk.CTkLabel(
+                body, image=self._about_logo_img, text="", fg_color="transparent"
+            ).pack(pady=(4, 8))
+        else:
+            ctk.CTkLabel(
+                body, text="SpotiTool", font=theme.font_hero(), text_color=theme.TEXT_PRIMARY
+            ).pack(pady=(8, 4))
+
+        ctk.CTkLabel(
+            body,
+            text=f"Version {__version__}",
+            font=theme.font_caption(),
+            text_color=theme.TEXT_SECONDARY,
+        ).pack()
+
+        ctk.CTkLabel(
+            body,
+            text=(
+                "Recognize music from Microphone, System Audio, or Both.\n"
+                "Track live playback and listening stats.\n"
+                "Download tracks, albums, and playlists with metadata."
+            ),
+            font=theme.font_body(),
+            text_color=theme.TEXT_SECONDARY,
+            justify="center",
+            wraplength=350,
+        ).pack(pady=(14, 18))
+
+        ctk.CTkButton(
+            body,
+            text="Close",
+            font=theme.font_body_bold(),
+            fg_color=theme.BTN_SECONDARY,
+            hover_color=theme.BTN_SECONDARY_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            width=110,
+            height=34,
+            corner_radius=theme.RADIUS_SM,
+            command=close_about,
+        ).pack()
+
+        try:
+            dialog.grab_set()
+            dialog.focus_force()
+        except Exception:
+            pass
+        return dialog

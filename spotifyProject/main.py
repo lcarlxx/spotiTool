@@ -2,8 +2,8 @@ import threading
 from tkinter import messagebox
 
 import customtkinter as ctk
-from PIL import Image
 
+from . import theme
 from .auth import (
     clear_remember_me,
     get_remembered_user,
@@ -14,32 +14,18 @@ from .auth import (
     set_remember_me,
     set_user_spotify_id,
 )
-from .config import RESOURCE_DIR, validate_spotify_credentials
+from .config import check_startup_paths, validate_spotify_credentials
 from .homepage import HomePage
 from .logging_setup import setup_logging
 from .spotify_auth import get_spotify_client, resolve_cache_path, sync_default_cache
+from .ui_helpers import UiDispatcher, attach_entry_context_menu
 
-# Color Palette
-BG_COLOR       = "#232723"
-PRIMARY        = "#62d089"
-TEXT_PRIMARY   = "#e1ece3"
-SECONDARY      = "#457e59"
-TEXT_SECONDARY = "#a8b2a8"
-
-ctk.set_appearance_mode("dark")
-ctk.set_default_color_theme("green")
-
-# Logo loader
-_LOGO_PATH = RESOURCE_DIR / "spotiTool_logo-blurred.png"
+theme.init_theme("dark")
 
 
-def _load_logo(size: tuple[int, int]) -> ctk.CTkImage | None:
-    """Return a CTkImage of the SpotiTool logo at the requested size, or None."""
-    try:
-        img = Image.open(_LOGO_PATH).resize(size, Image.Resampling.LANCZOS)
-        return ctk.CTkImage(light_image=img, dark_image=img, size=size)
-    except Exception:
-        return None
+def _load_logo(size: tuple[int, int], variant: str = "full") -> ctk.CTkImage | None:
+    """Return a crisp CTkImage of the SpotiTool logo at the requested size, or None."""
+    return theme.load_brand_logo(size, variant=variant)
 
 
 def _clear_root(root: ctk.CTk) -> None:
@@ -54,10 +40,11 @@ class LoginScreen:
     def __init__(self, root: ctk.CTk):
         self.root = root
         _clear_root(self.root)
-        self.root.title("SpotiTool - Login")
-        self.root.geometry("400x600")
-        self.root.configure(fg_color=BG_COLOR)
+        self.root.title("SpotiTool — Sign in")
+        self.root.geometry("440x600")
+        self.root.configure(fg_color=theme.BG_APP)
         self.root.resizable(False, False)
+        theme.apply_window_icon(self.root)
 
         self._logo_img = None
         self._overlay_logo_img = None
@@ -65,16 +52,25 @@ class LoginScreen:
         self._loading_msg_label = None
         self._loading_bar = None
         self._busy = False
+        self._active = True
+        self._ui = UiDispatcher(self.root)
 
         self.build_ui()
 
     def _alive(self) -> bool:
+        if not self._active:
+            return False
         try:
             return bool(self.root.winfo_exists())
         except Exception:
             return False
 
     def _safe_after(self, delay: int, callback) -> None:
+        if not self._active:
+            return
+        if threading.current_thread() is not threading.main_thread() or delay <= 0:
+            self._ui.post(callback)
+            return
         if not self._alive():
             return
         try:
@@ -83,128 +79,214 @@ class LoginScreen:
             pass
 
     def build_ui(self):
-        # Title row: logo + fallback wordmark
-        title_frame = ctk.CTkFrame(self.root, fg_color=BG_COLOR)
-        title_frame.pack(pady=40)
+        outer = ctk.CTkFrame(self.root, fg_color="transparent")
+        outer.pack(fill="both", expand=True, padx=theme.SPACE_LG, pady=theme.SPACE_LG)
 
-        self._logo_img = _load_logo((150, 150))
+        card = ctk.CTkFrame(
+            outer,
+            fg_color=theme.BG_SURFACE,
+            corner_radius=theme.RADIUS_LG,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+        )
+        card.pack(fill="both", expand=True)
+
+        # Brand header
+        brand_box = ctk.CTkFrame(card, fg_color="transparent")
+        brand_box.pack(pady=(theme.SPACE_LG, theme.SPACE_MD))
+
+        self._logo_img = _load_logo((112, 112), variant="full")
         if self._logo_img:
             ctk.CTkLabel(
-                title_frame, image=self._logo_img, text="", fg_color=BG_COLOR
-            ).pack(side="left", padx=(0, 10))
+                brand_box, image=self._logo_img, text="", fg_color="transparent"
+            ).pack(pady=(0, theme.SPACE_XS))
         else:
+            music_ic = theme.get_icon("music", size=32)
             ctk.CTkLabel(
-                title_frame, text="🎵",
-                font=ctk.CTkFont("Helvetica", 36),
-                fg_color=BG_COLOR, text_color=PRIMARY,
-            ).pack(side="left", padx=(0, 6))
+                brand_box, image=music_ic, text="", fg_color="transparent"
+            ).pack(pady=(0, theme.SPACE_SM))
+            ctk.CTkLabel(
+                brand_box,
+                text="SpotiTool",
+                font=theme.font_hero(),
+                text_color=theme.TEXT_PRIMARY,
+            ).pack()
 
-            ctk.CTkLabel(
-                title_frame, text="SpotiTool",
-                font=ctk.CTkFont("Helvetica", 28, weight="bold"),
-                fg_color=BG_COLOR, text_color=PRIMARY,
-            ).pack(side="left")
+        ctk.CTkLabel(
+            brand_box,
+            text="Sign in to your local profile",
+            font=theme.font_caption(),
+            text_color=theme.TEXT_SECONDARY,
+        ).pack(pady=(theme.SPACE_XS, 0))
+
+        theme.make_divider(card).pack(fill="x", padx=theme.SPACE_LG)
+
+        form = ctk.CTkFrame(card, fg_color="transparent")
+        form.pack(fill="x", padx=theme.SPACE_XL, pady=(theme.SPACE_MD, 0))
 
         # Username
         ctk.CTkLabel(
-            self.root, text="Username", font=ctk.CTkFont("Helvetica", 12),
-            text_color=TEXT_PRIMARY,
-        ).pack(anchor="w", padx=50)
+            form,
+            text="Username",
+            font=theme.font_caption(),
+            text_color=theme.TEXT_SECONDARY,
+        ).pack(anchor="w", pady=(theme.SPACE_XS, theme.SPACE_XS))
         self.username_entry = ctk.CTkEntry(
-            self.root, font=ctk.CTkFont("Helvetica", 13),
-            width=300, fg_color=BG_COLOR, border_color=TEXT_SECONDARY,
-            text_color=TEXT_PRIMARY,
+            form,
+            placeholder_text="Username",
+            font=theme.font_body(),
+            height=40,
+            corner_radius=theme.RADIUS_SM,
+            fg_color=theme.BG_INPUT,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+            text_color=theme.TEXT_PRIMARY,
         )
-        self.username_entry.pack(pady=8, padx=50)
+        self.username_entry.pack(fill="x")
         self.username_entry.bind("<Return>", lambda _e: self.handle_login())
+        attach_entry_context_menu(self.username_entry, trim_on_paste=True)
 
         # Password
         ctk.CTkLabel(
-            self.root, text="Password", font=ctk.CTkFont("Helvetica", 12),
-            text_color=TEXT_PRIMARY,
-        ).pack(anchor="w", padx=50, pady=(10, 0))
+            form,
+            text="Password",
+            font=theme.font_caption(),
+            text_color=theme.TEXT_SECONDARY,
+        ).pack(anchor="w", pady=(theme.SPACE_MD, theme.SPACE_XS))
         self.password_entry = ctk.CTkEntry(
-            self.root, font=ctk.CTkFont("Helvetica", 13),
-            width=300, show="•", fg_color=BG_COLOR, border_color=TEXT_SECONDARY,
-            text_color=TEXT_PRIMARY,
+            form,
+            placeholder_text="Password",
+            font=theme.font_body(),
+            height=40,
+            corner_radius=theme.RADIUS_SM,
+            show="•",
+            fg_color=theme.BG_INPUT,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+            text_color=theme.TEXT_PRIMARY,
         )
-        self.password_entry.pack(pady=8, padx=50)
+        self.password_entry.pack(fill="x")
         self.password_entry.bind("<Return>", lambda _e: self.handle_login())
+        attach_entry_context_menu(self.password_entry, trim_on_paste=False)
 
         # Remember Me
         self.remember_var = ctk.BooleanVar()
         ctk.CTkCheckBox(
-            self.root, text="Remember Me",
+            form,
+            text="Remember me",
             variable=self.remember_var,
-            fg_color=PRIMARY, hover_color=SECONDARY,
-            text_color=TEXT_SECONDARY, font=ctk.CTkFont("Helvetica", 11),
-        ).pack(pady=12, anchor="w", padx=50)
+            checkbox_width=16,
+            checkbox_height=16,
+            corner_radius=4,
+            fg_color=theme.ACCENT,
+            hover_color=theme.ACCENT_HOVER,
+            border_color=theme.BORDER_STRONG,
+            text_color=theme.TEXT_SECONDARY,
+            font=theme.font_caption(),
+        ).pack(pady=(theme.SPACE_MD, theme.SPACE_MD), anchor="w")
 
-        # Buttons
+        # Primary & secondary actions (single focal CTA)
         ctk.CTkButton(
-            self.root, text="Login",
-            font=ctk.CTkFont("Helvetica", 13, weight="bold"),
-            fg_color=PRIMARY, hover_color=SECONDARY, text_color=BG_COLOR,
-            width=300, height=35, command=self.handle_login,
-        ).pack(pady=(15, 8), padx=50)
+            form,
+            text="Sign in",
+            font=theme.font_body_bold(),
+            fg_color=theme.ACCENT,
+            hover_color=theme.ACCENT_HOVER,
+            text_color=theme.TEXT_ON_ACCENT,
+            height=40,
+            corner_radius=theme.RADIUS_SM,
+            command=self.handle_login,
+        ).pack(fill="x", pady=(0, theme.SPACE_SM))
 
         ctk.CTkButton(
-            self.root, text="Create Account",
-            font=ctk.CTkFont("Helvetica", 12),
-            fg_color=TEXT_SECONDARY, hover_color=SECONDARY, text_color=BG_COLOR,
-            width=300, height=35, command=self.handle_register,
-        ).pack(pady=8, padx=50)
+            form,
+            text="Create account",
+            font=theme.font_body(),
+            fg_color=theme.BTN_SECONDARY,
+            hover_color=theme.BTN_SECONDARY_HOVER,
+            text_color=theme.TEXT_PRIMARY,
+            height=36,
+            corner_radius=theme.RADIUS_SM,
+            command=self.handle_register,
+        ).pack(fill="x")
 
-        # Status
+        # Inline status / error feedback
         self.status_label = ctk.CTkLabel(
-            self.root, text="", font=ctk.CTkFont("Helvetica", 11),
-            text_color=TEXT_SECONDARY,
+            card,
+            text="",
+            font=theme.font_caption(),
+            text_color=theme.TEXT_SECONDARY,
+            wraplength=320,
+            justify="center",
         )
-        self.status_label.pack(pady=15)
+        self.status_label.pack(pady=(theme.SPACE_MD, theme.SPACE_MD), padx=theme.SPACE_LG)
+
+    def _set_feedback(self, text: str, kind: str = "info"):
+        if not self._alive() or not self.status_label.winfo_exists():
+            return
+        colors = {
+            "error": theme.DANGER,
+            "success": theme.SUCCESS,
+            "info": theme.TEXT_SECONDARY,
+        }
+        self.status_label.configure(text=text, text_color=colors.get(kind, theme.TEXT_SECONDARY))
 
     # Loading overlay
 
-    def _show_loading(self, message: str = "Connecting to Spotify..."):
-        """Cover the login form with an animated loading overlay."""
+    def _show_loading(self, message: str = "Connecting to Spotify…"):
         if self._loading_overlay is not None:
             self._update_loading_msg(message)
             return
 
-        overlay = ctk.CTkFrame(self.root, fg_color=BG_COLOR, corner_radius=0)
+        overlay = ctk.CTkFrame(self.root, fg_color=theme.BG_APP, corner_radius=0)
         overlay.place(relx=0, rely=0, relwidth=1, relheight=1)
         self._loading_overlay = overlay
 
-        self._overlay_logo_img = _load_logo((150, 150))
+        center = ctk.CTkFrame(
+            overlay,
+            fg_color=theme.BG_SURFACE,
+            corner_radius=theme.RADIUS_LG,
+            border_width=1,
+            border_color=theme.BORDER_SUBTLE,
+        )
+        center.place(relx=0.5, rely=0.5, anchor="center", relwidth=0.84)
+
+        self._overlay_logo_img = _load_logo((108, 108), variant="full")
         if self._overlay_logo_img:
             ctk.CTkLabel(
-                overlay, image=self._overlay_logo_img, text="", fg_color=BG_COLOR
-            ).pack(expand=True, pady=(60, 6))
+                center, image=self._overlay_logo_img, text="", fg_color="transparent"
+            ).pack(pady=(32, 12))
         else:
-            ctk.CTkLabel(
-                overlay, text="🎵",
-                font=ctk.CTkFont("Helvetica", 64),
-                fg_color=BG_COLOR, text_color=PRIMARY,
-            ).pack(expand=True, pady=(70, 4))
+            ic = theme.get_icon("music", size=40, light_color="#16A34A", dark_color="#1ED760")
+            ctk.CTkLabel(center, image=ic, text="", fg_color="transparent").pack(pady=(32, 12))
 
         self._loading_msg_label = ctk.CTkLabel(
-            overlay, text=message,
-            font=ctk.CTkFont("Helvetica", 13),
-            text_color=TEXT_PRIMARY, wraplength=340,
+            center,
+            text=message,
+            font=theme.font_body_bold(),
+            text_color=theme.TEXT_PRIMARY,
+            wraplength=310,
         )
-        self._loading_msg_label.pack(pady=6)
+        self._loading_msg_label.pack(pady=4, padx=20)
 
         self._loading_bar = ctk.CTkProgressBar(
-            overlay, width=260, mode="indeterminate",
-            progress_color=PRIMARY, fg_color=SECONDARY,
+            center,
+            width=240,
+            height=4,
+            corner_radius=2,
+            mode="indeterminate",
+            progress_color=theme.ACCENT,
+            fg_color=theme.BG_CARD,
         )
-        self._loading_bar.pack(pady=14)
+        self._loading_bar.pack(pady=theme.SPACE_MD)
         self._loading_bar.start()
 
         ctk.CTkLabel(
-            overlay, text="This may open a browser window",
-            font=ctk.CTkFont("Helvetica", 10),
-            text_color=TEXT_SECONDARY,
-        ).pack(pady=(0, 20))
+            center,
+            text="Complete sign-in in your browser if prompted.",
+            font=theme.font_caption(),
+            text_color=theme.TEXT_SECONDARY,
+        ).pack(pady=(0, theme.SPACE_LG))
 
     def _update_loading_msg(self, message: str):
         if self._loading_msg_label and self._loading_msg_label.winfo_exists():
@@ -225,38 +307,40 @@ class LoginScreen:
     # Login / Register
 
     def handle_login(self):
-        if self._busy:
+        if self._busy or not self._active:
             return
         username = self.username_entry.get().strip().lower()
         password = self.password_entry.get()
         if not username or not password:
-            self.status_label.configure(text="Please fill in all fields.")
+            self._set_feedback("Please enter both your username and password.", "error")
             return
         success, message = login_user(username, password)
         if success:
+            self._set_feedback(message, "success")
             set_remember_me(username, self.remember_var.get())
             self.verify_spotify_account(username)
         else:
-            self.status_label.configure(text=message)
+            self._set_feedback(message, "error")
 
     def handle_register(self):
-        if self._busy:
+        if self._busy or not self._active:
             return
         username = self.username_entry.get().strip().lower()
         password = self.password_entry.get()
         if not username or not password:
-            self.status_label.configure(text="Please fill in all fields.")
+            self._set_feedback("Please choose a username and password.", "error")
             return
         success, message = register_user(username, password)
         if success:
+            self._set_feedback(message, "success")
             set_remember_me(username, self.remember_var.get())
             messagebox.showinfo(
-                "Account Created Successfully!",
-                "Account created! Now link your Spotify account.",
+                "Account Created",
+                "Account created! Next, link your Spotify account.",
             )
             self.verify_spotify_account(username)
         else:
-            self.status_label.configure(text=message)
+            self._set_feedback(message, "error")
 
     # Spotify auth (threaded)
 
@@ -269,15 +353,17 @@ class LoginScreen:
         return resolve_cache_path(username, seed_from_default=not other_linked)
 
     def verify_spotify_account(self, username: str):
-        """Connect to Spotify in a background thread so the UI stays responsive."""
+        if not self._active:
+            return
         try:
             validate_spotify_credentials()
         except ValueError as exc:
+            self._busy = False
             messagebox.showerror("Spotify Credentials Required", str(exc))
             return
 
         self._busy = True
-        self._show_loading("Connecting to Spotify...")
+        self._show_loading("Connecting to Spotify…")
         cache_path = self._user_cache_path(username)
 
         def worker():
@@ -298,6 +384,8 @@ class LoginScreen:
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_spotify_connected(self, username: str, sp, sp_user: dict, display_name: str, cache_path):
+        if not self._alive():
+            return
         self._busy = False
         self._hide_loading()
 
@@ -310,7 +398,7 @@ class LoginScreen:
 
         answer = messagebox.askyesno(
             "Confirm Spotify Account",
-            f"The linked Spotify account is:\n\n🎵 {display_name}\n\nIs this correct?",
+            f"The linked Spotify account is:\n\n{display_name}\n\nContinue with this account?",
         )
         if answer:
             if spotify_id:
@@ -321,25 +409,30 @@ class LoginScreen:
             self.link_spotify(username, force_reauth=True)
 
     def _on_spotify_error(self, username: str, err_msg: str):
+        if not self._alive():
+            return
         self._busy = False
         self._hide_loading()
+        self._set_feedback("Could not connect to Spotify.", "error")
         retry = messagebox.askyesno(
-            "Spotify Error",
-            f"Could not reach Spotify:\n{err_msg}\n\nOpen browser to log in again?",
+            "Spotify Connection Error",
+            f"Could not reach Spotify:\n{err_msg}\n\nOpen browser to sign in again?",
         )
         if retry:
             self.link_spotify(username, force_reauth=True)
 
     def link_spotify(self, username: str, force_reauth: bool = False):
-        """Re-authenticate with Spotify in a background thread."""
+        if not self._active:
+            return
         try:
             validate_spotify_credentials()
         except ValueError as exc:
+            self._busy = False
             messagebox.showerror("Spotify Credentials Required", str(exc))
             return
 
         self._busy = True
-        self._show_loading("Complete the login in your browser, then return here.")
+        self._show_loading("Complete Spotify authorization in your browser…")
         cache_path = self._user_cache_path(username)
 
         def worker():
@@ -360,6 +453,8 @@ class LoginScreen:
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_spotify_linked(self, username: str, sp, sp_user: dict, cache_path):
+        if not self._alive():
+            return
         self._busy = False
         self._hide_loading()
         spotify_id = sp_user.get("id")
@@ -367,19 +462,22 @@ class LoginScreen:
             set_user_spotify_id(username, spotify_id)
         sync_default_cache(cache_path)
         display_name = sp_user.get("display_name") or spotify_id or "Unknown"
-        messagebox.showinfo("Linked!", f"Spotify account '{display_name}' linked!")
+        messagebox.showinfo("Spotify Linked", f"Spotify account '{display_name}' linked!")
         self.open_homepage(username, sp)
 
     def _on_link_error(self, err_msg: str):
+        if not self._alive():
+            return
         self._busy = False
         self._hide_loading()
+        self._set_feedback("Spotify authorization failed.", "error")
         messagebox.showerror("Spotify Error", f"Spotify linking failed:\n{err_msg}")
-
-    # Navigation (reuses the single CTk root — never starts a nested mainloop)
 
     def open_homepage(self, username: str, sp=None):
         if not self._alive():
             return
+        self._active = False
+        self._ui.close()
 
         def handle_logout():
             clear_remember_me(username)
@@ -390,15 +488,22 @@ class LoginScreen:
 
 def main():
     setup_logging()
+    theme.set_windows_app_id()
+    dl_notice = None
+    try:
+        _dl_dir, dl_notice = check_startup_paths()
+    except Exception:
+        dl_notice = None
     root = ctk.CTk()
     remembered_user = get_remembered_user()
     login_screen = LoginScreen(root)
+    if dl_notice:
+        root.after(200, lambda msg=dl_notice: messagebox.showwarning("Download Folder Changed", msg))
     if remembered_user:
-        login_screen.status_label.configure(
-            text=f"Welcome back {remembered_user}! Logging in automatically..."
-        )
+        login_screen._busy = True
+        login_screen._set_feedback(f"Welcome back, {remembered_user}! Signing you in…", "info")
         root.update_idletasks()
-        root.after(400, lambda: login_screen.verify_spotify_account(remembered_user))
+        root.after(350, lambda: login_screen.verify_spotify_account(remembered_user))
     root.mainloop()
 
 
