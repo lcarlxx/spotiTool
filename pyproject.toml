@@ -34,7 +34,7 @@ version = { attr = "spotifyProject.__version__" }
 dependencies = { file = ["requirements.txt"] }
 
 [tool.setuptools.package-data]
-spotifyProject = ["spotiTool_logo-blurred.png"]
+spotifyProject = ["assets/*.png", "assets/*.ico"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -13,7 +13,7 @@ from spotifyProject.spotify_downloader import (
 
 
 def test_version_is_one_one():
-    assert __version__ == "1.1.0"
+    assert __version__ == "2.0.0"
 
 
 class TestExtractSpotifyUri:

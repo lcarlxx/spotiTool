@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller build spec for SpotiTool v1.1.
+"""PyInstaller build spec for SpotiTool v2.0.
 
 Builds TWO executables from the same codebase:
 
@@ -31,13 +31,29 @@ try:
 except Exception:
     pass
 
-# The app logo (loaded from RESOURCE_DIR, i.e. the bundled spotifyProject dir)
-logo = PACKAGE_DIR / "spotiTool_logo-blurred.png"
-if logo.is_file():
-    datas.append((str(logo), "spotifyProject"))
+# Brand logo & multi-size Windows icon assets (loaded from RESOURCE_DIR / "assets")
+assets_dir = PACKAGE_DIR / "assets"
+if assets_dir.is_dir():
+    for asset in sorted(assets_dir.iterdir()):
+        if asset.is_file():
+            datas.append((str(asset), "spotifyProject/assets"))
 
-# Packages with dynamic plugins, native PortAudio/Rust binaries, or runtime data
-for pkg in ("yt_dlp", "sounddevice", "_sounddevice_data", "shazamio", "shazamio_core"):
+_app_icon_path = assets_dir / "spotitool.ico"
+APP_ICON = str(_app_icon_path) if _app_icon_path.is_file() else None
+
+# Packages with dynamic plugins, native PortAudio/Rust/FFmpeg/Node binaries, or runtime data
+for pkg in (
+    "yt_dlp",
+    "yt_dlp_ejs",
+    "pytubefix",
+    "ytmusicapi",
+    "nodejs_wheel",
+    "sounddevice",
+    "_sounddevice_data",
+    "shazamio",
+    "shazamio_core",
+    "imageio_ffmpeg",
+):
     try:
         _d, _b, _h = collect_all(pkg)
         datas += _d
@@ -61,6 +77,9 @@ hiddenimports += [
     "spotifyProject.auth",
     "spotifyProject.homepage",
     "spotifyProject.main",
+    "spotifyProject.theme",
+    "spotifyProject.audio_capture",
+    "spotifyProject.ui_helpers",
     "spotifyProject.music_recognition",
     "spotifyProject.spotify_auth",
     "spotifyProject.spotify_downloader",
@@ -121,7 +140,7 @@ gui_exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=None,
+    icon=APP_ICON,
 )
 
 # ── CLI build (console) ───────────────────────────────────────────────────────
@@ -148,5 +167,5 @@ cli_exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=None,
+    icon=APP_ICON,
 )

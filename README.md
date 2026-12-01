@@ -1,19 +1,21 @@
-# spotiTool — Spotify Companion (v1.1)
+# spotiTool — Spotify Companion (v2.0)
 
-A desktop app and command-line tool for Spotify. Identify music playing around you,
-explore your listening stats, and download tracks, albums and playlists — all from
-one program.
+A desktop app and command-line tool for Spotify. Identify music playing around you or
+through your speakers, explore your listening stats, and download tracks, albums and
+playlists — all from one program.
 
-**Version 1.1 features**
+**Version 2.0 features**
 
 | Feature | What it does |
 |---|---|
-| 🎙️ **Music recognition** | Records 6 seconds of audio (system playback or your microphone) and identifies the song with Shazam |
-| ➕ **Playlist saving** | Sends an identified song straight to a playlist you choose (supports regional/embedded links; prompts on first save) |
-| 📝 **Listening stats** | Now playing (tracks & podcasts), top artists, top tracks and recently played, with a time-range selector |
-| 🎶 **Downloader** | Downloads tracks/albums/playlists through yt-dlp, with cover art, metadata tagging, and bitrate controls (FLAC, MP3, M4A/AAC, WAV) |
-| 🔐 **Local accounts** | Case-insensitive PBKDF2-hashed accounts with per-user Spotify token & song-history isolation and one-click Log Out |
-| 💻 **CLI** | Every feature available from a terminal (including Now Playing in `stats`) — ideal for testing and automation |
+| **Music recognition** | Captures **Microphone**, **System Audio** (WASAPI loopback — no Stereo Mix required), or **Both** mixed in software, then identifies tracks with Shazam |
+| **Playlist saving** | Sends identified songs straight to a playlist you choose (right-click paste, `Ctrl+V`, `Shift+Insert`, link validation) |
+| **Listening stats** | Live Now Playing progress (tracks & podcasts), top artists, top tracks and recently played with a time-range selector |
+| **Audio downloader** | Downloads tracks, albums and public playlists in **FLAC, MP3, M4A/AAC, WAV, Opus and OGG** using official YouTube Music studio matching (`pytubefix` + `yt-dlp[default]` fallback), with cover art, metadata tagging, cancel support, and repeat-download policies (`Auto-rename`, `Overwrite`, `Skip`) |
+| **Anchored storage** | Saves downloads to `SpotiTool Downloads\` inside the project/exe folder (with a persistent **Save folder** picker and automatic fallback if read-only) — safe when launched from shortcuts or as Administrator |
+| **Redesigned UI** | Light & Dark themes, custom brand icon & taskbar badge, Back button + `Esc` navigation across every screen, and DPI-aware layouts |
+| **Local accounts** | Case-insensitive PBKDF2-hashed accounts with per-user Spotify token & song-history isolation and one-click Log Out |
+| **CLI** | Every feature available from a terminal — ideal for testing and automation |
 
 ---
 
@@ -37,26 +39,16 @@ one program.
 
 ### Required
 
-1. **Python 3.12 or 3.13** — download from <https://www.python.org/downloads/>
+1. **Python 3.12+** (tested on 3.12, 3.13, and 3.14) — download from <https://www.python.org/downloads/>
    - During installation, tick **"Add python.exe to PATH"**.
-   - Python 3.14 is *not* recommended: some audio packages have no prebuilt wheels yet.
    - Check your version:
      ```powershell
      python --version
      ```
 
 2. **FFmpeg** — needed for audio conversion during downloads.
-   - Download a build from <https://www.gyan.dev/ffmpeg/builds/> (get `ffmpeg-release-essentials.zip`).
-   - Unzip it to `C:\ffmpeg`.
-   - Add `C:\ffmpeg\bin` to your **PATH**:
-     1. Press `Win`, type *"environment variables"*, open **Edit the system environment variables**.
-     2. Click **Environment Variables…** → select **Path** → **Edit** → **New**.
-     3. Enter `C:\ffmpeg\bin` → **OK** on every window.
-     4. **Close and reopen** your terminal, then verify:
-        ```powershell
-        ffmpeg -version
-        ```
-        You should see a version banner rather than "not recognized".
+   - `imageio-ffmpeg` is included in `requirements.txt` and provides a bundled `ffmpeg` automatically.
+   - If you prefer a system install, install via `winget install Gyan.FFmpeg` or download from <https://www.gyan.dev/ffmpeg/builds/> and add `C:\ffmpeg\bin` to `PATH`.
 
 3. **Spotify account** — free or premium.
 
@@ -67,13 +59,11 @@ one program.
 
 ### Optional
 
-- **Stereo Mix / loopback device** for system-audio recognition.
-  On Windows: `Win` → *"sound settings"* → **More sound settings** → **Recording** tab →
-  right-click empty space → **Show Disabled Devices** → enable **Stereo Mix**.
-  Note: system-audio capture requires an active recording loopback endpoint (`Stereo Mix`,
-  `What U Hear`, or `Loopback`); for Bluetooth/USB headsets without one, use microphone
-  mode or a virtual audio loopback driver.
-- **Microphone** for recognising music in the room (no Stereo Mix needed).
+- **System audio capture (WASAPI loopback)** works out of the box on Windows 10/11
+  for speakers, headphones, and Bluetooth/USB audio devices — **Stereo Mix is no longer
+  required** (though Stereo Mix / What U Hear is still used as a fallback if needed).
+- **Microphone** for recognising music in the room, or **Both** to capture room audio
+  and system playback together.
 
 ---
 
@@ -164,15 +154,16 @@ python -m spotifyProject validate
 Expected output (yours will differ slightly):
 
 ```
-SpotiTool 1.1.0  (python -m spotifyProject)
+SpotiTool 2.0.0  (python -m spotifyProject)
 ----------------------------------------------------
 ✅ Credentials found (client ID …4ef868)
    Redirect URI: http://127.0.0.1:8888/callback
-✅ ffmpeg found on PATH
-✅ Audio input devices: 14
+✅ ffmpeg available (...)
+✅ Audio input devices: 8
 ✅ System audio device: Stereo Mix (Realtek(R) Audio)
 ℹ️  Not logged in yet — run `python -m spotifyProject login`
 ℹ️  Data directory: ...\spotiTool\spotifyProject\user_data
+✅ Downloads folder: ...\spotiTool\SpotiTool Downloads
 
 ✅ Setup looks good.
 ```
@@ -217,43 +208,52 @@ python run.py
 
 ### Home screen
 
-Three tool buttons (plus **About** and **Log Out** in the top bar to switch accounts):
+Three tools in a unified workspace list (plus **Theme**, **About**, and **Log out** in
+the top bar). Press `Esc` or click **Back** inside any tool window to return home.
 
-| Button | Use it to… |
+| Tool | Use it to… |
 |---|---|
-| **Music Recognition 🎙️** | identify a song and save it to a playlist |
-| **Spotify Stats 📝** | see now playing, top artists/tracks, recently played |
-| **Spotify Downloader 🎶** | download tracks, albums or playlists |
+| **Music Recognition** | identify a song from Microphone, System Audio, or Both and save it to a playlist |
+| **Listening Stats** | view live playback, top artists, top tracks, and recently played history |
+| **Audio Downloader** | download tracks, albums, or playlists in six audio formats |
 
 ### Music recognition
 
-1. Click **🎙️ Listen via Microphone** (music in the room) **or**
-   **🖥️ Detect System Audio** (music playing on this PC).
-2. Wait ~6 seconds of recording plus a moment for Shazam.
-3. The result shows in the status line and is added to *Recently Discovered Songs*.
-4. Confirm **"Add to Playlist?"** to save it.
-5. First time only: paste your playlist link
-   (`https://open.spotify.com/playlist/…`) — the choice is remembered.
-   Use **🔄 Change Playlist?** later to switch playlists.
+1. Choose **Microphone**, **System Audio**, or **Both** from the input source toggle.
+2. Click **Listen** (or **Cancel** at any time to abort early).
+3. Wait ~8 seconds of capture plus a moment for Shazam.
+4. The match appears in the status line and is added to *Recently discovered*.
+5. Confirm **"Add to Playlist?"** to save it. First time only, paste your playlist link
+   using right-click **Paste**, `Ctrl+V`, or `Shift+Insert`. Use **Change playlist**
+   later to switch targets.
 
 **Tips for reliable recognition:** play audio at normal volume mid-song (not the intro),
 keep other noise low, and retry once if it fails.
 
-### Spotify stats
+### Listening stats
 
-Shows what's playing now (with progress bar), plus top artists, top tracks and
-recently played. Pick a time range: *Last 4 Weeks*, *Last 6 Months* or *Last 12 Months*.
+Shows live Now Playing playback (with progress bar), top artists, top tracks, and
+recently played tracks across *Last 4 Weeks*, *Last 6 Months*, or *Last 12 Months*.
+The top navigation bar (**Back** and **Refresh**) stays pinned while you scroll.
 
-### Downloader
+### Audio downloader
 
-1. Paste a Spotify **track**, **album** or **playlist** link.
-2. Choose the format: `FLAC (Lossless)`, `MP3`, `M4A / AAC` or `WAV`, and a bitrate
-   (`128`, `192`, `256` or `320` kbps) for lossy formats.
-3. Click **Download**. Files land in `Spotify FLAC Downloads\` next to where you
-   launched the app (sub-folders per album/playlist), with tags and cover art embedded.
+1. Paste a Spotify **track**, **album**, or **playlist** link (right-click **Paste**,
+   `Ctrl+V`, `Shift+Insert`, or the **Paste** button). Whitespace is trimmed and links
+   are validated automatically.
+2. Choose an output format: `FLAC (Lossless)`, `MP3`, `M4A / AAC`, `WAV`, `Opus (.opus)`,
+   or `OGG Vorbis (.ogg)`, plus bitrate (`128`–`320` kbps) for lossy formats.
+3. Choose how existing files are handled on repeat downloads: **Auto-rename**
+   (`Song (1).ext`), **Overwrite existing file**, or **Skip existing file**.
+4. Click **Start download** (or **Cancel** to abort cleanly). Files save to
+   `SpotiTool Downloads\` inside the project/exe folder (or any custom folder selected
+   via **Change…**), with metadata and cover art embedded.
 
-> ℹ️ Downloads are fetched from YouTube via yt-dlp, so quality depends on what is
-> available there. Check obscure tracks got the right version.
+> ℹ️ Tracks are matched against official YouTube Music studio uploads (`ytmusicapi`)
+> and downloaded via `pytubefix` with automatic `yt-dlp[default]` (`yt-dlp-ejs`)
+> fallback. Public playlists owned by other accounts are automatically fetched via
+> Spotify's public embed metadata when Spotify's Development Mode Web API returns 403
+> (up to the first 100 tracks; playlists you own support full pagination of any length).
 
 ---
 
@@ -312,7 +312,7 @@ spotitool recognize --add --playlist <playlist-link> # add to a playlist
 spotitool recognize --add --user alice               # use the playlist saved for user 'alice'
 ```
 
-Options: `--source system|mic`, `--duration SECONDS`, `--add`, `--user NAME`,
+Options: `--source system|mic|both`, `--duration SECONDS`, `--add`, `--user NAME`,
 `--playlist ID_OR_LINK`.
 
 ### `download` — download music
@@ -321,19 +321,20 @@ Options: `--source system|mic`, `--duration SECONDS`, `--add`, `--user NAME`,
 spotitool download https://open.spotify.com/track/<id>
 spotitool download https://open.spotify.com/album/<id> --format flac
 spotitool download https://open.spotify.com/playlist/<id> --format mp3 --bitrate 320
+spotitool download <link> --format opus --on-exists overwrite
 spotitool download <link> --out "D:\Music"           # custom output folder
 ```
 
-Options: `--format flac|mp3|m4a|wav`, `--bitrate N`, `--out DIR`,
-`--cookies-from-browser BROWSER`.
+Options: `--format flac|mp3|m4a|wav|opus|ogg`, `--bitrate N`, `--out DIR`,
+`--on-exists auto_rename|overwrite|skip`, `--cookies-from-browser BROWSER`.
 
-If YouTube blocks the download with **HTTP 403**, run:
+If YouTube blocks your IP with **HTTP 403**, run:
 
 ```powershell
 spotitool download <link> --cookies-from-browser chrome
 ```
 (also `edge`, `firefox`, `brave` — whichever browser you're signed into YouTube with),
-or update yt-dlp: `pip install -U yt-dlp`.
+or upgrade backends: `pip install -U "yt-dlp[default]" pytubefix ytmusicapi`.
 
 ### `gui` — launch the desktop app
 
@@ -460,7 +461,9 @@ Delete `build\` and `dist\` first if you want a completely clean rebuild.
 | *No system audio device found* | Enable **Stereo Mix** (section 1, Optional) or use microphone mode (`--source mic` / the app's microphone button). |
 | Recognition always fails | Play audio louder/closer, mid-song, retry; use the other audio source. |
 | Downloads fail: *ffmpeg not found* | Install FFmpeg and add `C:\ffmpeg\bin` to PATH, then reopen the terminal. |
-| Downloads fail: **HTTP 403 Forbidden** | `--cookies-from-browser chrome`, or `pip install -U yt-dlp`. |
+| Downloads fail: **HTTP 403 Forbidden** | Make sure `yt-dlp[default]` (`yt-dlp-ejs`), `pytubefix`, and `ytmusicapi` are installed in the Python you run (`pip install -U "yt-dlp[default]" pytubefix ytmusicapi`), or pass `--cookies-from-browser chrome`. |
+| Playlist download returns **403 Forbidden** | Spotify Development Mode blocks reading third-party playlists via the Web API; SpotiTool automatically falls back to Spotify's public embed page (up to 100 tracks). If the playlist is private, copy it into your own Spotify account. |
+| Downloads fail with `WinError 5` | Fixed in v2.0 (paths are anchored to the project/exe folder, never `System32`). If the folder is read-only, SpotiTool falls back to `Music` / `Downloads` and lets you pick a custom folder via **Change…**. |
 | *No matching track found on Spotify* | That track isn't available on Spotify (common for remixes/live versions). |
 | Stats show *Valid user authentication required* | You're not logged in: `spotitool login`. |
 | App window doesn't open | Run `python run.py` in a terminal to see the error; make sure dependencies installed. |
@@ -504,28 +507,33 @@ spotiTool/
 ├── pyproject.toml            # metadata, dependencies, pytest configuration
 ├── requirements.txt          # runtime dependencies
 ├── requirements-dev.txt      # + PyInstaller
-├── tests/                    # pytest suite (helpers, auth, CLI)
+├── tests/                    # pytest suite (172 tests: audio, paths, downloader, UI, navigation)
+├── DEVELOPMENT_NOTES.md      # detailed v2.0 engineering notes, hurdles & fixes
 ├── .github/workflows/ci.yml  # lint, tests, and build checks
 └── spotifyProject/
-    ├── __init__.py           # version
+    ├── __init__.py           # version (2.0.0)
     ├── __main__.py           # `python -m spotifyProject`
     ├── cli.py                # all CLI commands
-    ├── config.py             # paths, credentials loading, validation
+    ├── config.py             # anchored paths, settings, credentials, validation
     ├── logging_setup.py      # file + console logging configuration
+    ├── theme.py              # unslop light/dark palette, typography, vector icons & brand logo
+    ├── ui_helpers.py         # thread-safe UiDispatcher, right-click menus, Esc navigation, link validation
+    ├── audio_capture.py      # WASAPI raw mic, WASAPI loopback & software dual-source mixer
     ├── auth.py               # local accounts (PBKDF2 hashing)
     ├── spotify_auth.py       # Spotify OAuth / API clients
-    ├── main.py               # login screen + app entry
-    ├── homepage.py           # home screen and tool launchers
+    ├── main.py               # login screen, splash overlay & app entry
+    ├── homepage.py           # workspace launcher, theme toggle & About dialog
     ├── music_recognition.py  # Shazam recognition + playlist saving
     ├── spotify_stats.py      # now playing / top artists / recently played
-    ├── spotify_downloader.py # yt-dlp downloads + metadata tagging
-    └── spotiTool_logo-blurred.png
+    ├── spotify_downloader.py # YTMusic + pytubefix + yt-dlp downloader + embed playlist fallback
+    └── assets/               # logo_mark.png, logo_full.png, spotitool.ico
 ```
 
 Runtime data (not in git): `spotifyProject/user_data/` (or `%LOCALAPPDATA%\SpotiTool\user_data`
 if installed in a read-only directory) contains `user_data.json` (accounts),
-`.spotify_cache_<user>` / `.spotify_cache` (OAuth tokens), `recent_songs_<user>.json`,
-`cover_cache/` and rotating `spotitool.log` files (diagnostics).
+`settings.json` (saved download folder), `.spotify_cache_<user>` / `.spotify_cache`
+(OAuth tokens), `recent_songs_<user>.json`, `cover_cache/` and rotating `spotitool.log`
+files (diagnostics).
 
 ---
 
@@ -537,8 +545,9 @@ writes to your playlist.
 **Why can't the app create a playlist for me?** Spotify restricts dev-mode apps from
 creating playlists and limits them to 5 test users. You supply a playlist link instead.
 
-**Where do downloads go?** `Spotify FLAC Downloads\` in the current working directory,
-with one sub-folder per album/playlist. Use `--out` (CLI) to change it.
+**Where do downloads go?** `SpotiTool Downloads\` inside the project folder (or next to
+`SpotiTool.exe`), with one sub-folder per album/playlist. Change it permanently via
+**Change…** in the Downloader, or pass `--out` in the CLI.
 
 **Are my passwords safe?** They're hashed with PBKDF2-SHA256 (200k iterations, per-user
 salt) and never leave your machine. They are *not* your Spotify password — they only
@@ -600,7 +609,7 @@ distribute a modified build, review how that interacts with your licensing plans
 
 ---
 
-## Development history (v0.1 → v1.1)
+## Development history (v0.1 → v2.0)
 
 - **Audio identification:** Google Speech Recognition was replaced with ShazamIO, then
   Spotify search was dropped in favour of the Spotify URI Shazam embeds in its
@@ -626,3 +635,14 @@ distribute a modified build, review how that interacts with your licensing plans
   episode support in stats; non-blocking playlist operations and first-save playlist
   prompt; rotating log files, read-only install fallback, native PyInstaller audio
   bundling, and an expanded 113-test regression suite.
+- **v2.0:** complete audio capture overhaul (WASAPI raw mic, WASAPI loopback without
+  Stereo Mix, and software dual-source mixing); right-click paste, `Shift+Insert`, and
+  Spotify link validation across every input; reliable multi-engine official studio
+  downloader (`ytmusicapi` + `pytubefix` + `yt-dlp[default]`/`yt-dlp-ejs`) supporting
+  FLAC, MP3, M4A, WAV, Opus, and OGG with repeat-download conflict policies and public
+  Spotify playlist embed fallback; anchored project/exe paths eliminating `WinError 5`
+  with persistent Save Folder picker; crisp transparent brand logo & multi-size `.ico`;
+  consistent Back button + `Esc` navigation; full `unslop` UI redesign with Light/Dark
+  themes and DPI-aware sizing; and 172 automated tests. See
+  [DEVELOPMENT_NOTES.md](DEVELOPMENT_NOTES.md) for the full v2.0 engineering log,
+  hurdles encountered, and adjustments made.

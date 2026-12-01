@@ -1,5 +1,5 @@
-# SpotiTool v1.1 — direct dependencies (pip resolves the rest)
-# Use Python 3.12 or 3.13.
+# SpotiTool v2.0 — direct dependencies (pip resolves the rest)
+# Supports Python 3.12+.
 customtkinter>=5.2
 Pillow>=10
 requests>=2.31
@@ -8,5 +8,8 @@ sounddevice>=0.5.0
 numpy>=1.26
 spotipy>=2.26
 shazamio>=0.8.1
-yt-dlp>=2026.3.17
+yt-dlp[default]>=2026.3.17
+pytubefix>=10.0
+ytmusicapi>=1.10
 mutagen>=1.47
+imageio-ffmpeg>=0.5.1
