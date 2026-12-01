@@ -15,7 +15,6 @@ import argparse
 import asyncio
 import os
 import sys
-import tempfile
 import wave
 from pathlib import Path
 
@@ -24,16 +23,18 @@ import sounddevice as sd
 from . import __version__
 from .auth import get_remembered_user
 from .config import (
-    CACHE_PATH,
     PROJECT_ROOT,
-    USER_DATA_DIR,
+    ensure_user_data_dir,
     get_cache_path,
+    get_default_cache_path,
+    get_default_download_dir,
     get_spotify_credentials,
+    resolve_download_dir,
     validate_spotify_credentials,
 )
 from .logging_setup import setup_logging
+from .audio_capture import record_to_wav
 from .music_recognition import (
-    _device_samplerate,
     _find_system_audio_device,
     _recognize_with_shazam,
 )
@@ -75,12 +76,12 @@ def _positive_int(name: str, max_val: int | None = None):
 
 def _active_oauth_cache(username: str | None = None) -> Path | None:
     """Return an existing Spotify OAuth cache file if available."""
-    if username:
+    if username and username.strip():
         user_cache = get_cache_path(username)
-        if user_cache.exists():
-            return user_cache
-    if CACHE_PATH.exists():
-        return CACHE_PATH
+        return user_cache if user_cache.exists() else None
+    default_cache = get_default_cache_path()
+    if default_cache.exists():
+        return default_cache
     remembered = get_remembered_user()
     if remembered:
         rem_cache = get_cache_path(remembered)
@@ -133,13 +134,14 @@ def cmd_validate(args) -> int:
     _out(f"   Redirect URI: {redirect_uri}")
 
     try:
-        import shutil as _shutil
+        from .spotify_downloader import find_ffmpeg
 
-        if _shutil.which("ffmpeg"):
-            _out("✅ ffmpeg found on PATH")
+        ffmpeg_exe = find_ffmpeg()
+        if ffmpeg_exe:
+            _out(f"✅ ffmpeg available ({ffmpeg_exe})")
         else:
             ok = False
-            _out("❌ ffmpeg not found on PATH (needed for downloads)")
+            _out("❌ ffmpeg not found (run `winget install Gyan.FFmpeg` or `pip install imageio-ffmpeg`)")
     except Exception as exc:  # pragma: no cover
         _out(f"⚠️  Could not check ffmpeg: {exc}")
 
@@ -160,7 +162,15 @@ def cmd_validate(args) -> int:
         _out(f"✅ Spotify login cached ({cached})")
     else:
         _out(f"ℹ️  Not logged in yet — run `{_prog_name()} login`")
-    _out(f"ℹ️  Data directory: {USER_DATA_DIR}")
+    _out(f"ℹ️  Data directory: {ensure_user_data_dir()}")
+    try:
+        dl_dir, dl_notice = resolve_download_dir()
+        _out(f"✅ Downloads folder: {dl_dir}")
+        if dl_notice:
+            _out(f"⚠️  {dl_notice}")
+    except Exception as exc:
+        ok = False
+        _out(f"❌ Downloads folder check failed: {exc}")
 
     if ok:
         _out("\n✅ Setup looks good.")
@@ -177,7 +187,7 @@ def cmd_login(args) -> int:
     sp = get_spotify_client(force_reauth=args.force)
     me = sp.current_user()
     _out(f"✅ Logged in as: {me.get('display_name') or me.get('id')}")
-    _out(f"   Token cached at: {CACHE_PATH}")
+    _out(f"   Token cached at: {get_default_cache_path()}")
     return 0
 
 
@@ -291,31 +301,13 @@ def _write_wav(path: str, samplerate: int, recording) -> None:
 
 def _record(duration: int, samplerate: int | None, source: str) -> str:
     """Record audio and return the path to a temporary WAV file."""
-    if source == "system":
-        device = _find_system_audio_device()
-        if device is None:
-            raise RuntimeError(
-                "No system audio loopback device found (Stereo Mix / 'What U Hear'). "
-                "Try --source mic instead."
-            )
-    else:
-        device = None  # default microphone
-
-    effective_sr = samplerate or _device_samplerate(device, 44100)
-    _out(f"🎙️  Recording {duration}s via {source} — play the song now!")
-    recording = sd.rec(
-        int(duration * effective_sr),
-        samplerate=effective_sr,
-        channels=1,
-        dtype="int16",
-        device=device,
+    wav_path, diag = record_to_wav(
+        source=source,
+        duration=float(duration),
+        status_cb=_out,
     )
-    sd.wait()
-
-    tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
-    tmp.close()
-    _write_wav(tmp.name, effective_sr, recording)
-    return tmp.name
+    _out(f"   Captured via: {diag.get('summary', source)}")
+    return wav_path
 
 
 def _resolve_track_uri(title: str, artist: str, username: str | None = None) -> str | None:
@@ -344,26 +336,37 @@ def _resolve_track_uri(title: str, artist: str, username: str | None = None) -> 
 
 def cmd_recognize(args) -> int:
     try:
-        path = _record(args.duration, None, args.source)
+        wav_path, diag = record_to_wav(
+            source=args.source,
+            duration=float(args.duration),
+            status_cb=_out,
+        )
+        _out(f"   Captured via: {diag.get('summary', args.source)}")
     except Exception as exc:
         return _fail(str(exc))
 
+    all_paths = [wav_path, *(diag.get("fallback_wavs") or [])]
     _out("🎵 Identifying with Shazam…")
     try:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
-            result = loop.run_until_complete(_recognize_with_shazam(path))
+            result = None
+            for candidate in all_paths:
+                result = loop.run_until_complete(_recognize_with_shazam(candidate))
+                if result and result.get("title"):
+                    break
         finally:
             loop.close()
             asyncio.set_event_loop(None)
     except Exception as exc:
         return _fail(f"Recognition failed: {exc}")
     finally:
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+        for p in all_paths:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
 
     if not result or not result.get("title"):
         return _fail("Shazam couldn't identify the song. Try clearer or louder audio.")
@@ -432,6 +435,7 @@ def cmd_download(args) -> int:
             bitrate=str(args.bitrate),
             output_dir=args.out,
             cookies_from_browser=args.cookies_from_browser,
+            existing_policy=args.existing,
         )
     except Exception as exc:
         return _fail(str(exc))
@@ -504,7 +508,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_rec = sub.add_parser("recognize", help="Identify the song that is currently playing")
     p_rec.add_argument(
-        "--source", choices=["system", "mic"], default="system", help="Audio source (default: system)"
+        "--source",
+        choices=["system", "mic", "both"],
+        default="system",
+        help="Audio source: system, mic, or both (default: system)",
     )
     p_rec.add_argument(
         "--duration",
@@ -519,7 +526,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_dl = sub.add_parser("download", help="Download a track, album or playlist")
     p_dl.add_argument("url", help="Spotify track, album or playlist URL")
-    p_dl.add_argument("--format", choices=["flac", "mp3", "m4a", "wav"], default="flac")
+    p_dl.add_argument(
+        "--format",
+        choices=["flac", "mp3", "m4a", "wav", "opus", "ogg"],
+        default="flac",
+    )
     p_dl.add_argument(
         "--bitrate",
         type=_positive_int("--bitrate", max_val=320),
@@ -527,7 +538,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Bitrate for lossy formats in kbps (default: 320)",
     )
     p_dl.add_argument(
-        "--out", default=None, help="Output directory (default: ./Spotify FLAC Downloads)"
+        "--out",
+        default=None,
+        help=f"Output directory (default: {get_default_download_dir()})",
+    )
+    p_dl.add_argument(
+        "--existing",
+        choices=["auto_rename", "overwrite", "skip"],
+        default="auto_rename",
+        help="How to handle existing files: auto_rename (default), overwrite, or skip",
     )
     p_dl.add_argument(
         "--cookies-from-browser",

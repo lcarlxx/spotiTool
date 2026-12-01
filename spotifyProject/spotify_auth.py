@@ -5,11 +5,12 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import spotipy
+from spotipy.cache_handler import CacheFileHandler, MemoryCacheHandler
 from spotipy.oauth2 import SpotifyClientCredentials, SpotifyOAuth
 
 from .config import (
-    CACHE_PATH,
     get_cache_path,
+    get_default_cache_path,
     get_spotify_credentials,
     validate_spotify_credentials,
 )
@@ -91,24 +92,26 @@ def extract_spotify_uri(url: str, default_type: str | None = 'playlist') -> str 
 
 
 def resolve_cache_path(username: str | None = None, seed_from_default: bool = False) -> Path:
-    """Resolve the OAuth cache file for `username`, optionally seeding from CACHE_PATH."""
+    """Resolve the OAuth cache file for `username`, optionally seeding from default cache."""
+    default_cache = get_default_cache_path()
     target = get_cache_path(username)
-    if seed_from_default and target != CACHE_PATH and not target.exists() and CACHE_PATH.exists():
+    if seed_from_default and target != default_cache and not target.exists() and default_cache.exists():
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(CACHE_PATH, target)
+            shutil.copy2(default_cache, target)
         except OSError:
             pass
     return target
 
 
 def sync_default_cache(source_cache: Path) -> None:
-    """Keep CACHE_PATH updated with the active GUI session so CLI commands work out of the box."""
-    if source_cache == CACHE_PATH or not source_cache.exists():
+    """Keep the default cache updated with the active GUI session so CLI commands work out of the box."""
+    default_cache = get_default_cache_path()
+    if source_cache == default_cache or not source_cache.exists():
         return
     try:
-        CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source_cache, CACHE_PATH)
+        default_cache.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source_cache, default_cache)
     except OSError:
         pass
 
@@ -123,33 +126,47 @@ def get_spotify_client(
     client_id, client_secret, redirect_uri = get_spotify_credentials()
     resolved_cache = cache_path if cache_path is not None else get_cache_path(username)
 
-    cache_str: str | None = str(resolved_cache)
+    cache_handler = None
     try:
         resolved_cache.parent.mkdir(parents=True, exist_ok=True)
         if force_reauth and resolved_cache.exists():
             resolved_cache.unlink()
+        cache_handler = CacheFileHandler(cache_path=str(resolved_cache))
     except OSError:
-        cache_str = None
+        cache_handler = MemoryCacheHandler()
 
     auth_manager = SpotifyOAuth(
         client_id=client_id,
         client_secret=client_secret,
         redirect_uri=redirect_uri,
         scope=SCOPE,
-        cache_path=cache_str,
+        cache_handler=cache_handler,
         open_browser=open_browser,
         show_dialog=force_reauth,
+        requests_timeout=18,
     )
-    return spotipy.Spotify(auth_manager=auth_manager)
+    return spotipy.Spotify(
+        auth_manager=auth_manager,
+        requests_timeout=18,
+        retries=3,
+        backoff_factor=0.5,
+    )
 
 
 def get_public_spotify_client() -> spotipy.Spotify:
     validate_spotify_credentials()
     client_id, client_secret, _ = get_spotify_credentials()
-    return spotipy.Spotify(auth_manager=SpotifyClientCredentials(
-        client_id=client_id,
-        client_secret=client_secret,
-    ))
+    return spotipy.Spotify(
+        auth_manager=SpotifyClientCredentials(
+            client_id=client_id,
+            client_secret=client_secret,
+            cache_handler=MemoryCacheHandler(),
+            requests_timeout=18,
+        ),
+        requests_timeout=18,
+        retries=3,
+        backoff_factor=0.5,
+    )
 
 
 def get_or_create_playlist(sp: spotipy.Spotify, playlist_name: str = 'ProjectSongs') -> str:

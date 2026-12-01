@@ -9,7 +9,7 @@ import logging
 from logging.handlers import RotatingFileHandler
 import sys
 
-from .config import USER_DATA_DIR
+from .config import USER_DATA_DIR, get_log_file
 
 LOG_FILE = USER_DATA_DIR / "spotitool.log"
 _FORMAT = "%(asctime)s %(levelname)-8s %(name)s: %(message)s"
@@ -17,19 +17,20 @@ _MAX_LOG_BYTES = 2_000_000  # ~2 MB per file
 _BACKUP_COUNT = 3
 
 
-def setup_logging(level: int = logging.INFO, log_file=LOG_FILE) -> logging.Logger:
+def setup_logging(level: int = logging.INFO, log_file=None) -> logging.Logger:
     """Configure root logging once. Safe to call repeatedly."""
     root = logging.getLogger()
     if getattr(root, "_spotitool_configured", False):
         return root
 
+    target_log = get_log_file() if log_file is None else log_file
     root.setLevel(level)
     formatter = logging.Formatter(_FORMAT)
 
     try:
-        log_file.parent.mkdir(parents=True, exist_ok=True)
+        target_log.parent.mkdir(parents=True, exist_ok=True)
         file_handler = RotatingFileHandler(
-            log_file,
+            target_log,
             maxBytes=_MAX_LOG_BYTES,
             backupCount=_BACKUP_COUNT,
             encoding="utf-8",

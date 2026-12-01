@@ -7,9 +7,17 @@ import secrets
 import threading
 from datetime import datetime, timezone
 
-from .config import USER_DATA_DIR
+from . import config
 
-DATA_FILE = USER_DATA_DIR / 'user_data.json'
+_INITIAL_DATA_FILE = config.USER_DATA_DIR / 'user_data.json'
+DATA_FILE = _INITIAL_DATA_FILE
+
+
+def _data_file():
+    """Return active user_data.json path, honoring monkeypatched DATA_FILE in tests."""
+    if DATA_FILE != _INITIAL_DATA_FILE:
+        return DATA_FILE
+    return config.ensure_user_data_dir() / 'user_data.json'
 
 HASH_ALGORITHM = 'sha256'
 HASH_ITERATIONS = 200_000
@@ -78,14 +86,15 @@ def _verify_password(password: str, stored_hash: str) -> bool:
 
 def load_users() -> dict[str, dict]:
     with _FILE_LOCK:
-        if not DATA_FILE.exists():
+        target = _data_file()
+        if not target.exists():
             return {}
         try:
-            data = json.loads(DATA_FILE.read_text(encoding='utf-8'))
+            data = json.loads(target.read_text(encoding='utf-8-sig'))
         except json.JSONDecodeError:
             try:
-                backup_file = DATA_FILE.with_suffix('.json.bak')
-                DATA_FILE.replace(backup_file)
+                backup_file = target.with_suffix('.json.bak')
+                target.replace(backup_file)
             except OSError:
                 pass
             return {}
@@ -94,8 +103,8 @@ def load_users() -> dict[str, dict]:
 
         if not isinstance(data, dict):
             try:
-                backup_file = DATA_FILE.with_suffix('.json.bak')
-                DATA_FILE.replace(backup_file)
+                backup_file = target.with_suffix('.json.bak')
+                target.replace(backup_file)
             except OSError:
                 pass
             return {}
@@ -105,10 +114,11 @@ def load_users() -> dict[str, dict]:
 def save_users(users: dict) -> bool:
     with _FILE_LOCK:
         try:
-            DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
-            temp_file = DATA_FILE.with_suffix('.json.tmp')
+            target = _data_file()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temp_file = target.with_suffix('.json.tmp')
             temp_file.write_text(json.dumps(users, indent=4), encoding='utf-8')
-            temp_file.replace(DATA_FILE)
+            temp_file.replace(target)
             return True
         except Exception:
             return False

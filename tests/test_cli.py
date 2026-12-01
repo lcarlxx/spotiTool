@@ -23,6 +23,8 @@ def test_prog_name_is_module_path_from_source():
         (["recognize", "--add", "--user", "alice"], "recognize"),
         (["download", "https://open.spotify.com/track/1CfuBY3BDdKpooQ9L5zgUc"], "download"),
         (["download", "u", "--format", "mp3", "--bitrate", "192"], "download"),
+        (["download", "u", "--format", "opus"], "download"),
+        (["download", "u", "--format", "ogg"], "download"),
         (["gui"], "gui"),
     ],
 )
@@ -45,7 +47,7 @@ def test_defaults():
     "bad_argv",
     [
         ["nonsense"],
-        ["download", "u", "--format", "ogg"],
+        ["download", "u", "--format", "midi"],
         ["recognize", "--duration", "0"],
         ["recognize", "--duration", "-5"],
         ["recognize", "--duration", "999"],
@@ -63,7 +65,7 @@ def test_version_flag(capsys):
     with pytest.raises(SystemExit) as excinfo:
         build_parser().parse_args(["--version"])
     assert excinfo.value.code == 0
-    assert "1.1.0" in capsys.readouterr().out
+    assert "2.0.0" in capsys.readouterr().out
 
 
 def test_stats_requires_login_instead_of_public_client(monkeypatch, capsys):

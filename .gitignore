@@ -11,6 +11,7 @@ playlist_config.json
 
 # ── Downloads & build artefacts ───────────────────────────────────────────────
 Spotify FLAC Downloads/
+SpotiTool Downloads/
 dist/
 build/
 *.exe
@@ -26,6 +27,7 @@ env/
 
 # ── Draft sources ─────────────────────────────────────────────────────────────
 newPythonProject/
+logos/
 
 # ── Editor / OS junk ──────────────────────────────────────────────────────────
 .vscode/
